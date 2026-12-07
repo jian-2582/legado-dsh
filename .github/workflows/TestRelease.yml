@@ -1,9 +1,11 @@
 name: Test Release
 
 on:
-  push:
-    branches:
-      - master
+  # 本分支不发布 APK：出包流水线改为手动触发，避免每次推送都因缺签名密钥失败并触发通知。
+  # 需要出包时在 Actions 页面点 Run workflow 即可。
+  # push:
+  #   branches:
+  #     - master
   workflow_dispatch:
     inputs:
       commit_sha:

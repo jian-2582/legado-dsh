@@ -32,3 +32,6 @@ health-dsh-*.log
 
 # 上游 Firebase 配置，本分支未启用 google-services 插件
 /app/google-services.json
+
+# DSH 运行时锁文件：prepare_runtime.py 与 CI 需要，上面那条 package-lock.json 规则会误伤
+!third_party/dsh-go/runtime/locks/**/package-lock.json
