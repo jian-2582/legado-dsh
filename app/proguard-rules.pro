@@ -59,6 +59,9 @@
 
 # 保持js引擎调用的java类
 -keep class * extends io.legado.app.help.JsExtensions{*;}
+# The Rhino class shutter denies these implementation packages by name.
+-keepnames class io.legado.app.help.sourceapi.**
+-keepnames class io.github.ccch1mneyyy.dsh_app.mlkit.**
 # 数据类
 -keep class **.data.entities.**{*;}
 # HighlightStyle is serialized outside data.entities; keep nested enum names for Gson.
@@ -183,3 +186,8 @@ cn.hutool.core.util.**{*;}
     public <init>(android.content.Context, android.util.AttributeSet);
     public <init>(android.content.Context, android.util.AttributeSet, int);
 }
+
+# Flutter embedding 引用了 Play Core 的可选「动态交付 / SplitCompat」类。
+# 本应用不走 Play Store 延迟组件，运行时不会加载这些类；但 dsh 模块的
+# -keep io.flutter.** 让 R8 无法裁掉引用，故按 AGP 生成的 missing_rules 忽略。
+-dontwarn com.google.android.play.core.**

@@ -97,6 +97,9 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6.4.0
 
+      - name: Prepare embedded DSH
+        uses: ./.github/actions/prepare-dsh
+
       - name: Prepare Assets
         run: |
           echo "清空 18PlusList.txt"
@@ -117,7 +120,7 @@ jobs:
         run: |
           set -o pipefail
           chmod +x gradlew
-          ./gradlew :app:testAppReleaseUnitTest --build-cache --parallel --daemon --warning-mode all \
+          ./gradlew :dsh:testReleaseUnitTest :app:testAppReleaseUnitTest --build-cache --parallel --daemon --warning-mode all \
             2>&1 | tee "$RUNNER_TEMP/gradle-unit-test.log"
 
       - name: Upload Unit Test XML
@@ -126,7 +129,9 @@ jobs:
         with:
           name: legado.app.release.unit-tests
           if-no-files-found: warn
-          path: app/build/test-results/testAppReleaseUnitTest/*.xml
+          path: |
+            app/build/test-results/testAppReleaseUnitTest/*.xml
+            dsh/build/test-results/testReleaseUnitTest/*.xml
 
       - name: Build With Gradle
         run: |
@@ -196,6 +201,10 @@ jobs:
           name: legado.${{ env.product }}.${{ env.type }}.mapping.missing_rules
           if-no-files-found: ignore
           path: ${{ github.workspace }}/mapping/missing_rules.txt
+
+      - name: Verify embedded DSH packages
+        if: ${{ matrix.product == 'app' }}
+        uses: ./.github/actions/verify-dsh
 
       - name: Check Build Result
         run: |

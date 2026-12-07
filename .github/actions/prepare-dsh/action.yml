@@ -1,0 +1,46 @@
+name: Prepare embedded DSH
+description: Rebuild pinned Flutter AARs and verify or prepare the Android runtime before Gradle.
+runs:
+  using: composite
+  steps:
+    - name: Set up Python for runtime preparation
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      with:
+        python-version: "3.11"
+    - name: Read pinned Flutter version
+      id: pin
+      shell: bash
+      run: |
+        python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+        import json
+        from pathlib import Path
+        pin = json.loads(Path("dsh/upstream.json").read_text(encoding="utf-8"))
+        print("flutter=" + pin["flutterVersion"])
+        PYTHON
+    - name: Set up pinned Flutter
+      uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      with:
+        flutter-version: ${{ steps.pin.outputs.flutter }}
+        channel: stable
+        cache: true
+    - name: Restore verified DSH build inputs and outputs
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        key: dsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.gitattributes', 'dsh/**', 'third_party/dsh-go/**', 'gradle/wrapper/**', '!**/build/**', '!**/__pycache__/**', '!**/.dart_tool/**', '!dsh/src/main/assets/runtime/*.tar.xz', '!dsh/src/main/jniLibs/**/*.so') }}
+        path: |
+          third_party/dsh-go/app/build/host/outputs/repo
+          dsh/src/main/assets/runtime
+          dsh/src/main/jniLibs
+          build/dsh-downloads
+          build/dsh-runtime-cache
+          build/dsh-runtime-package-cache
+    - name: Check host adaptation and preparation regressions
+      shell: bash
+      run: |
+        python3 dsh/update_native_patch.py --check
+        python3 -m unittest discover -s dsh/tests -p 'test_*.py' -v
+    - name: Prepare pinned Flutter and runtime artifacts
+      shell: bash
+      env:
+        PUB_HOSTED_URL: https://pub.dev
+      run: python3 dsh/prepare_build.py

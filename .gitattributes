@@ -1,0 +1,2 @@
+# Runtime packaging records the recipe bytes in its provenance.
+dsh/*.py text eol=lf

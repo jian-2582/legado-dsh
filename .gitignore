@@ -18,3 +18,17 @@ package-lock.json
 .kotlin/
 .cxx
 .vscode
+# Python build and verification scripts
+__pycache__/
+
+# Rebuilt by dsh/prepare_build.py; keep large runtime binaries out of source control.
+/dsh/src/main/assets/runtime/*.tar.xz
+/dsh/src/main/jniLibs/*/*.so
+
+# 本地调试残留：JVM 崩溃转储、JIT 重放日志、运行时体检日志
+hs_err_pid*.log
+replay_pid*.log
+health-dsh-*.log
+
+# 上游 Firebase 配置，本分支未启用 google-services 插件
+/app/google-services.json

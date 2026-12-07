@@ -1,0 +1,26 @@
+name: Verify embedded DSH packages
+description: Check the runtime, Flutter payload, and reading wire schema of every final APK.
+inputs:
+  directory:
+    description: Directory containing the collected APKs.
+    required: false
+    default: apk
+runs:
+  using: composite
+  steps:
+    - name: Verify final APK contents
+      shell: bash
+      env:
+        APK_DIRECTORY: ${{ inputs.directory }}
+      run: |
+        set -euo pipefail
+        mapfile -d '' packages < <(find "$APK_DIRECTORY" -maxdepth 1 -type f -name '*.apk' -print0)
+        if (( ${#packages[@]} == 0 )); then
+          echo "No APKs to verify under $APK_DIRECTORY" >&2
+          exit 1
+        fi
+        for apk in "${packages[@]}"; do
+          python3 dsh/verify_runtime.py --apk "$apk"
+          python3 dsh/verify_flutter.py --apk "$apk"
+          python3 dsh/verify_reading_wire.py --apk "$apk"
+        done

@@ -1,16 +1,5 @@
 pluginManagement {
-    buildscript {
-        repositories {
-            mavenCentral()
-            maven {
-                url = uri("https://storage.googleapis.com/r8-releases/raw")
-            }
-        }
-        dependencies {
-            // Kotlin 2.4 metadata requires R8 9.1.29 or newer.
-            classpath("com.android.tools:r8:9.1.29")
-        }
-    }
+    // Use the R8 version tested with the selected Android Gradle plugin.
     repositories {
         google {
             content {
@@ -34,6 +23,11 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        // Resolve the pinned add-to-app AAR and plugins locally before querying remote repos.
+        maven {
+            url = uri(providers.gradleProperty("dsh.flutterMavenRepo").getOrElse(
+                    "$rootDir/third_party/dsh-go/app/build/host/outputs/repo"))
+        }
         maven {
             url = uri("$rootDir/third_party/maven")
             content {
@@ -56,6 +50,16 @@ dependencyResolutionManagement {
         }
         mavenCentral()
 
+        // Flutter 引擎的 Java 层（flutter_embedding）。DSH 的界面由 Flutter 承载，
+        // 原生库 libflutter.so 随包一起放，Java 层从这里解析。
+        // 版本必须与编译 Dart 产物（libapp.so）的引擎一致，否则运行时会崩。
+        maven {
+            url = 'https://storage.googleapis.com/download.flutter.io'
+            content {
+                includeGroup("io.flutter")
+            }
+        }
+
         //镜像仓库,无法连接源仓库自行启用镜像仓库,不要提交修改
         //maven { url "https://maven-central-asia.storage-download.googleapis.com/maven2/" }
         //maven { url 'https://maven.aliyun.com/repository/google' }
@@ -66,5 +70,8 @@ dependencyResolutionManagement {
 rootProject.name = 'legado'
 
 include ':app'
+// DSH Go 全量原生侧（Flutter 界面 + Linux 运行时）作为独立 library，
+// 生成独立 R；同名资源仍会在宿主合包时覆盖，须在源码中消除冲突。
+include ':dsh'
 include ':modules:book'
 include ':modules:rhino'

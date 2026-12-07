@@ -22,22 +22,72 @@ static def releaseTime() {
 
 def name = "legado"
 def version = "3." + releaseTime()
-def versionCodeValue = 30000
 // Preserve the published code at this point, then ignore GitHub wrapper merge commits.
 def versionCodeBaseCommit = '9639f027fbc8cfdf57ce136a9e0c98829a235aef'
 def versionCodeAtBase = 37540
-try {
-    def gitCount = providers.exec {
-        commandLine 'git', 'rev-list', "${versionCodeBaseCommit}..HEAD", '--count', '--no-merges'
-        ignoreExitValue = true
-    }.standardOutput.asText.get().trim()
-    if (gitCount) {
-        versionCodeValue = versionCodeAtBase + Integer.parseInt(gitCount)
+def versionCodeOverride = providers.gradleProperty("legadoVersionCode").orNull
+def versionCodeValue
+if (versionCodeOverride != null) {
+    if (!(versionCodeOverride ==~ /[1-9][0-9]*/) ||
+            new BigInteger(versionCodeOverride) > 2100000000) {
+        throw new GradleException("legadoVersionCode must be an integer in 1..2100000000")
     }
-} catch (ignored) {
-    // Keep source archives buildable when Git is unavailable.
+    versionCodeValue = Integer.parseInt(versionCodeOverride)
+} else {
+    try {
+        def gitCount = providers.exec {
+            commandLine 'git', 'rev-list', "${versionCodeBaseCommit}..HEAD", '--count', '--no-merges'
+            ignoreExitValue = true
+        }
+        if (gitCount.result.get().exitValue != 0) {
+            throw new GradleException("Git history does not contain the version-code base")
+        }
+        versionCodeValue = Math.addExact(versionCodeAtBase,
+                Integer.parseInt(gitCount.standardOutput.asText.get().trim()))
+    } catch (Exception cause) {
+        throw new GradleException("Cannot determine a safe version code. Fetch complete Git history " +
+                "(git fetch --unshallow), or supply -PlegadoVersionCode=<published code> " +
+                "when building a source archive.", cause)
+    }
 }
 def armOnly = project.findProperty("armOnly")?.toBoolean() ?: false
+def dshUpstream = new groovy.json.JsonSlurper().parse(rootProject.file('dsh/upstream.json'))
+
+
+// Run the pinned host skill regressions with the phone's real Linux Node/PRoot.
+abstract class DshPhoneSkillsTestAssets extends DefaultTask {
+    @InputFile
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract org.gradle.api.file.RegularFileProperty getSourceFile()
+
+    @OutputDirectory
+    abstract org.gradle.api.file.DirectoryProperty getOutputDirectory()
+
+    @TaskAction
+    void generate() {
+        def directory = outputDirectory.get().asFile.toPath()
+        java.nio.file.Files.createDirectories(directory)
+        java.nio.file.Files.copy(sourceFile.get().asFile.toPath(),
+                directory.resolve('dsh-phone-skills-host.test.mjs'),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
+}
+
+def syncDshPhoneSkillsHostTest = tasks.register('syncDshPhoneSkillsHostTest', DshPhoneSkillsTestAssets) {
+    sourceFile.set(rootProject.layout.projectDirectory.file('third_party/dsh-go/runtime/tests/phone-skills-host.test.mjs'))
+    outputDirectory.set(layout.buildDirectory.dir('generated/dsh-phone-skills-test-assets'))
+}
+androidComponents {
+    // AGP only enables the tested build type by default; verify release code too.
+    beforeVariants(selector().withBuildType('release')) { variantBuilder ->
+        variantBuilder.hostTests[com.android.build.api.variant.HostTestBuilder.UNIT_TEST_TYPE].enable = true
+    }
+    onVariants(selector().all()) { variant ->
+        variant.androidTest?.sources?.assets?.addGeneratedSourceDirectory(syncDshPhoneSkillsHostTest) {
+            it.outputDirectory
+        }
+    }
+}
 
 android {
     compileSdk = compile_sdk_version
@@ -63,9 +113,14 @@ android {
         }
     }
     defaultConfig {
-        applicationId "com.legado.app"
-        minSdk 23
-        targetSdk 36
+        applicationId rootProject.ext.legado_application_id
+        // DSH 的 rootfs 安装要用 java.nio.file（符号链接），需 API 26。
+        minSdk 26
+        // 引擎硬约束：DSH/Termux 的 PRoot 要 exec 应用私有目录里的 ELF
+        // （proot / bash / node）。Android 10(API 29)+ 对 targetSdk>=29 的应用
+        // 禁止该行为，上游 DSH 因此固定 targetSdk 28。合并成一个 APK 后
+        // 只能有一个 targetSdk，故统一降到 28；若升回去，引擎会起不来。
+        targetSdk 28
         versionCode = versionCodeValue
         versionName version
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -112,7 +167,7 @@ android {
             if (project.hasProperty("RELEASE_STORE_FILE")) {
                 signingConfig = signingConfigs.myConfig
             }
-            applicationIdSuffix '.release'
+            applicationIdSuffix rootProject.ext.legado_release_suffix
             if (getApplicationIdSuffix() == '.releaseA') {
                 manifestPlaceholders.put("app_name", "@string/app_name_a")
             } else {
@@ -124,15 +179,23 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro', 'cronet-proguard-rules.pro'
         }
         debug {
-            if (project.hasProperty("RELEASE_STORE_FILE")) {
-                signingConfig = signingConfigs.myConfig
-            }
+            // Keep Android's debug signing identity independent of release credentials.
             manifestPlaceholders.put("app_name", "@string/app_name")
 
-            applicationIdSuffix '.debug'
+            applicationIdSuffix rootProject.ext.legado_debug_suffix
             versionNameSuffix 'debug'
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro', 'cronet-proguard-rules.pro'
+        }
+        // 日常真机验证用：包名、签名、版本号与 release 完全一致（可直接覆盖安装、
+        // 不丢书库），但不跑 R8 / 资源压缩，改 Kotlin 后一两分钟就能出包。
+        // 出正式包仍用 appRelease，务必再用 release 验一次混淆后的行为。
+        verify {
+            initWith release
+            matchingFallbacks = ['release']
+            minifyEnabled false
+            shrinkResources = false
+            versionNameSuffix ''
         }
     }
     //noinspection GrDeprecatedAPIUsage
@@ -163,6 +226,11 @@ android {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
     }
+    // DSH 运行时是 .tar.xz：既不该被二次压缩（省不掉空间还拖慢首次解压），
+    // 也必须以原始字节交给 XZ 解码器。
+    androidResources {
+        noCompress += ['xz', 'tar']
+    }
     packaging {
         resources.excludes.add('META-INF/*')
         // R8 removes the transcode implementation; these bundled resources have no runtime reader.
@@ -176,6 +244,12 @@ android {
                 'kotlin/**/*.kotlin_builtins'
         ])
         jniLibs {
+            // Both native speech and Sherpa bind the pinned ORT 1.27 C API.
+            pickFirsts += ['**/libonnxruntime.so']
+            // DSH 的 PRoot 要从应用私有目录执行 ELF（libproot.so / libapp.so 等），
+            // 要求 .so 安装时被解压出来；与 Manifest 的 extractNativeLibs=true 配套。
+            // 不开这一项，AGP 会只压缩打包，真机上引擎起不来。
+            useLegacyPackaging = true
             // These dependencies already ship stripped; skip redundant strip attempts.
             keepDebugSymbols += [
                     '**/libandroidx.graphics.path.so',
@@ -184,6 +258,12 @@ android {
                     '**/libimage_processing_util_jni.so',
                     '**/librenderscript-toolkit.so',
                     '**/librtmp-jni.so',
+                    // Runtime manifest hashes cover these exact Termux binaries.
+                    '**/libproot.so',
+                    '**/libproot-loader.so',
+                    '**/libtalloc.so',
+                    '**/libandroid-shmem.so',
+                    '**/libtawcroot.so',
                     '**/libsurface_util_jni.so'
             ]
         }
@@ -195,14 +275,20 @@ android {
     }
     lint {
         checkDependencies = true
+        // release 默认会在 assemble 前跑一遍全量 lintVital（app + dsh/book/rhino
+        // 四套 analyze / report / model），改一行代码也要重跑：实测占 52 个任务，
+        // 是 15 分钟构建里最大的一块。本机自用补丁版，免掉。
+        // 需要静态检查时手动跑 `:app:lintAppRelease`，不影响 APK 内容与签名。
+        checkReleaseBuilds = false
+        // ExpiredTargetSdkVersion：合并 DSH 后 targetSdk 必须锁 28，因为 PRoot
+        // 要从应用私有目录执行 ELF，Android 10+ 对 targetSdk>=29 禁止该行为。
+        // 本补丁版不上架 Play，故只关掉这条合规检查，不改 targetSdk。
+        disable 'MissingTranslation', 'ExpiredTargetSdkVersion'
     }
     tasks.withType(JavaCompile).tap {
         configureEach {
             //options.compilerArgs << "-Xlint:unchecked"
         }
-    }
-    lint { //忽略string翻译缺失，后面需要翻译时去掉，todo
-        disable 'MissingTranslation'
     }
 }
 
@@ -219,6 +305,13 @@ tasks.withType(Test).configureEach {
 }
 
 dependencies {
+    // DSH Go 全量嵌入：Flutter 界面 + Linux 运行时 + 引擎服务，独立 library 模块。
+    implementation project(':dsh')
+    // DSH 引擎的 Linux 运行时装在 assets 里，用 .tar.xz 打包。
+    // xz 解码由 org.tukaani:xz 提供（与上游 DSH Go 同版本）。
+    implementation("org.tukaani:xz:1.10")
+    // 宿主编译依赖与 DSH AOT 共同使用 upstream.json 的引擎版本。
+    implementation("io.flutter:flutter_embedding_release:1.0.0-${dshUpstream.flutterEngineRevision}")
     //compileOnly "com.android.tools.build:gradle:$agp_version"
     //noinspection GradleDependency,GradlePackageUpdate
     //coreLibraryDesugaring('com.android.tools:desugar_jdk_libs_nio:2.0.4')
