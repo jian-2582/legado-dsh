@@ -28,7 +28,7 @@
           <el-input
             v-if="type === 'String'"
             type="textarea"
-            :model-value="getFieldValue(id, namespace)"
+            :model-value="getFieldValue<string>(id, namespace)"
             @update:model-value="setFieldValue(id, namespace, $event)"
             :placeholder="hint"
             autosize
@@ -36,20 +36,20 @@
 
           <el-switch
             v-if="type === 'Boolean'"
-            :model-value="getFieldValue(id, namespace)"
+            :model-value="getFieldValue<boolean>(id, namespace)"
             @update:model-value="setFieldValue(id, namespace, $event)"
           />
 
           <el-input-number
             v-if="type === 'Number'"
-            :model-value="getFieldValue(id, namespace)"
+            :model-value="getFieldValue<number>(id, namespace)"
             @update:model-value="setFieldValue(id, namespace, $event)"
             :min="0"
           />
 
           <el-select
             v-if="type === 'Array'"
-            :model-value="getFieldValue(id, namespace)"
+            :model-value="getFieldValue<number>(id, namespace)"
             @update:model-value="setFieldValue(id, namespace, $event)"
           >
             <el-option
@@ -74,23 +74,35 @@ const activeTab = ref(Object.values(props.config)[0]?.name ?? '')
 
 const currentSource = computed(() => store.currentSource)
 
-const getFieldValue = (id: string, namespace?: string) => {
-  const source = currentSource.value as Record<string, any>
-  return namespace ? source[namespace]?.[id] : source[id]
+type FieldValue = string | number | boolean | undefined
+
+const getFieldValue = <Value extends FieldValue>(
+  id: string,
+  namespace?: string,
+): Value | undefined => {
+  const source = currentSource.value as unknown as Record<string, unknown>
+  const fields = namespace ? source[namespace] : source
+  return fields && typeof fields === 'object'
+    ? (fields as Record<string, Value>)[id]
+    : undefined
 }
 
 const setFieldValue = (
   id: string,
   namespace: string | undefined,
-  value: any,
+  value: FieldValue,
 ) => {
-  const source = currentSource.value as Record<string, any>
+  const source = currentSource.value as unknown as Record<string, unknown>
   if (!namespace) {
     source[id] = value
     return
   }
-  source[namespace] ||= {}
-  source[namespace][id] = value
+  const fields = source[namespace]
+  if (!fields || typeof fields !== 'object') {
+    source[namespace] = { [id]: value }
+  } else {
+    ;(fields as Record<string, FieldValue>)[id] = value
+  }
 }
 /* 
 修改currentSource的属性 没有直接修改本身

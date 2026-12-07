@@ -1,7 +1,13 @@
 <template>
   <div v-if="authorized" class="source-editor">
     <div v-if="isBookSource" class="source-mode">
+      <router-link class="explore-link" to="/explore">发现</router-link>
       <el-segmented v-model="sourceMode" :options="sourceModeOptions" />
+      <router-link
+        v-if="'bookSourceUrl' in store.currentSource && store.currentSource.bookSourceUrl"
+        class="explore-link"
+        :to="sourceSearchPath(store.currentSource.bookSourceUrl, store.currentSource.bookSourceName)"
+      >源内搜索</router-link>
     </div>
     <div
       v-show="!isBookSource || sourceMode === 'json'"
@@ -41,6 +47,7 @@ import { ElSegmented } from 'element-plus'
 import 'element-plus/es/components/segmented/style/css'
 import { requestSourceApiToken } from '@/api/sourceToken'
 import JsSourceEditor from '@/components/JsSourceEditor.vue'
+import { sourceSearchPath } from '@/utils/sourceSearch'
 
 useDark()
 
@@ -82,6 +89,12 @@ if (isBookSource.value) {
 onMounted(authorize)
 </script>
 <style lang="scss" scoped>
+.explore-link {
+  color: var(--el-color-primary);
+  text-decoration: none;
+  margin-right: 20px;
+}
+
 .source-editor {
   height: 100vh;
   height: 100dvh;

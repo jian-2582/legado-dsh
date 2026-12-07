@@ -12,6 +12,14 @@
       {{ getSourceName(source) }}
     </span>
     <span v-if="'bookSourceUrl' in source" class="check-status" :title="checkDetail">{{ checkLabel }}</span>
+    <router-link
+      v-if="'bookSourceUrl' in source"
+      class="search-source"
+      :to="sourceSearchPath(source.bookSourceUrl, source.bookSourceName)"
+      :title="`在 ${source.bookSourceName} 中搜索`"
+      :aria-label="`在 ${source.bookSourceName} 中搜索`"
+      @click.stop
+    ><el-icon><Search /></el-icon></router-link>
     <el-button
       class="edit-source"
       text
@@ -24,7 +32,8 @@
 </template>
 
 <script setup lang="ts">
-import { Edit } from '@element-plus/icons-vue'
+import { Edit, Search } from '@element-plus/icons-vue'
+import { sourceSearchPath } from '@/utils/sourceSearch'
 import { getSourceUniqueKey, getSourceName } from '@/utils/souce'
 import type { Source } from '@/source'
 import { sourceCheckOptions } from '@/utils/sourceCheckState'
@@ -64,6 +73,17 @@ const isSaveError = computed(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.search-source {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  color: var(--el-color-primary);
+  border-radius: 4px;
+}
+.search-source:hover { background: var(--el-fill-color-light); }
 .edit-source {
   flex: none;
 }

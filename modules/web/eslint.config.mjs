@@ -10,7 +10,14 @@ export default [
 
   {
     name: 'app/files-to-ignore',
-    ignores: ['**/dist/**', '**/dist-ssr/**', '**/coverage/**', "src/plugins/jump.js"],
+    ignores: [
+      '**/dist/**',
+      '**/dist-ssr/**',
+      '**/coverage/**',
+      'src/plugins/jump.js',
+      // Rhino examples expose Android hooks and intentional parsing placeholders.
+      'public/js_source_template.js',
+    ],
   },
 
   ...pluginVue.configs['flat/essential'],

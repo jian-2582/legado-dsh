@@ -76,6 +76,14 @@ export default defineConfig(({ mode }): UserConfig => {
             },
           },
           manualChunks: (id) => {
+            // These libraries are only needed when a media surface or a screen
+            // capture is opened; do not preload them with the app's shared vendor.
+            if (id.includes("node_modules/shaka-player/")) {
+              return "media-player";
+            }
+            if (id.includes("node_modules/html2canvas/")) {
+              return "html-canvas";
+            }
             if (id.includes("node_modules")) {
               return "vendor";
             }

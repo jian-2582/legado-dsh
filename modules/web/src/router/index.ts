@@ -10,6 +10,9 @@ const router = createRouter({
 
 router.afterEach(to => {
   if (to.name == 'shelf') document.title = '书架'
+  if (to.name == 'explore') document.title = '发现'
+  if (to.name == 'notebook') document.title = '笔记本'
+  if (to.name == 'sourceSearch') document.title = '源内搜索'
 })
 
 export default router

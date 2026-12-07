@@ -54,7 +54,7 @@ export const useBookStore = defineStore('book', {
       return {
         name,
         author,
-        durChapterIndex: chapterIndex,
+        durChapterIndex: state.catalog[chapterIndex]?.index ?? chapterIndex,
         durChapterPos: chapterPos,
         durChapterTime: new Date().getTime(),
         durChapterTitle: title,

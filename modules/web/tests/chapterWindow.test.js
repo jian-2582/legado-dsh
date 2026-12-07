@@ -94,7 +94,7 @@ test('tracks reading progress without observing every paragraph', () => {
   assert.match(bookChapter, /:data-chapter-index="data.index"/)
   assert.match(
     bookChapter,
-    /elementsFromPoint\(\s*window.innerWidth \/ 2,\s*24,\s*\)/,
+    /elementsFromPoint\(\s*availableWidth.value \/ 2,\s*24,\s*\)/,
   )
   assert.match(bookChapter, /requestAnimationFrame\(updateReadingProgress\)/)
   assert.match(

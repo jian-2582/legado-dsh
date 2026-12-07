@@ -61,16 +61,17 @@ export const convertSourcesToMap = (sources: Source[]): Map<string, Source> => {
   return map
 }
 
-export const normalizeSource = (source: any) => {
-  for (const key in source) {
-    const value = source[key]
+export const normalizeSource = (source: object) => {
+  const fields = source as Record<string, unknown>
+  for (const key of Object.keys(fields)) {
+    const value = fields[key]
     if (
       value === '' ||
       value === null ||
       (typeof value === 'string' && !value.trim())
     ) {
-      delete source[key]
-    } else if (value instanceof Object) {
+      delete fields[key]
+    } else if (typeof value === 'object' && value !== null) {
       normalizeSource(value)
     }
   }

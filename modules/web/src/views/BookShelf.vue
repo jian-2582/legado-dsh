@@ -5,6 +5,12 @@
         <div class="navigation-title">阅读</div>
         <div class="navigation-sub-title">清风不识字，何故乱翻书</div>
       </div>
+      <nav class="shelf-navigation" aria-label="阅读导航">
+        <router-link to="/" aria-current="page">书架</router-link>
+        <router-link to="/explore">发现</router-link>
+        <router-link to="/bookSource">书源</router-link>
+        <router-link to="/notebook">笔记本</router-link>
+      </nav>
       <div class="search-wrapper">
         <el-input
           placeholder="搜索书籍，在线书籍自动加入书架"
@@ -73,6 +79,8 @@
         :books="books"
         @bookClick="handleBookClick"
         :isSearch="isSearching"
+        :deletingBookUrl="deletingBookUrl"
+        @bookDelete="deleteShelfBook"
       ></book-items>
     </div>
   </div>
@@ -129,6 +137,8 @@ const books = shallowRef<Book[] | SeachBook[]>([])
 const shelf = computed(() => store.shelf)
 const searchWord = ref('')
 const isSearching = ref(false)
+const deletingBookUrl = ref('')
+const deleteConfirmOpen = ref(false)
 watchEffect(() => {
   if (isSearching.value && searchWord.value != '') return
   isSearching.value = false
@@ -230,6 +240,38 @@ const setLegadoRetmoteUrl = async () => {
 }
 
 const router = useRouter()
+const deleteShelfBook = async (book: Book) => {
+  if (deletingBookUrl.value || deleteConfirmOpen.value) return
+  deleteConfirmOpen.value = true
+  try {
+    await ElMessageBox.confirm(
+      `确定将《${book.name}》从书架移除吗？`,
+      '移出书架',
+      {
+        type: 'warning',
+        confirmButtonText: '移出书架',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  } finally {
+    deleteConfirmOpen.value = false
+  }
+
+  deletingBookUrl.value = book.bookUrl
+  try {
+    const { data } = await API.deleteBook(book)
+    if (!data.isSuccess) throw new Error(data.errorMsg || '移出书架失败')
+    store.shelf = store.shelf.filter(item => item.bookUrl !== book.bookUrl)
+    ElMessage.success('已从书架移除')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '移出书架失败')
+  } finally {
+    deletingBookUrl.value = ''
+  }
+}
+
 const handleBookClick = async (book: SeachBook | Book) => {
   // 判断是否为 searchBook
   const isSeachBook = 'respondTime' in book
@@ -284,6 +326,7 @@ const toDetail = (
   localStorage.setItem('readingRecent', JSON.stringify(readingRecent.value))
   router.push({
     path: '/chapter',
+    state: { readingReturnTo: '/' },
   })
 }
 
@@ -309,6 +352,17 @@ onMounted(() => {
 </script>
 
 <style lang="scss" scoped>
+.shelf-navigation {
+  display: flex;
+  gap: 8px;
+  margin-top: 24px;
+  a { color: #777; text-decoration: none; padding: 8px 16px; border-radius: 20px; }
+  a.router-link-exact-active { color: #31716c; background: #e3eeeb; font-weight: 600; }
+}
+.night .shelf-navigation {
+  a { color: #bbb; }
+  a.router-link-exact-active { color: #a5d5c8; background: #2c4540; }
+}
 .index-wrapper {
   height: 100%;
   width: 100%;

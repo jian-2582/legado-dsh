@@ -1059,8 +1059,8 @@ Java 方法。不要依赖某个方法名恰好回落到 `String.prototype`；�
 - 持久状态使用 `cache.put/get`、`source.put/get` 或
   `source.putVariable/getVariable`；旧版脚本中的 `sourceApi` 调用保持兼容。
 
-脚本由 Rhino 执行。为保持兼容，优先使用模板中的 `function` 和 `var` 写法，
-不要依赖 `async/await`、Promise、`import`、`export` 等浏览器或模块运行时能力。
+脚本由 Rhino 执行。默认模式优先使用模板中的 `function` 和 `var` 写法，钩子应返回普通值。
+需要 `async/await`、`import/export` 或定时器时，请显式开启下文的“现代 mainJs”模式。
 
 ### 导入、导出与分享
 
@@ -1070,3 +1070,391 @@ Java 方法。不要依赖某个方法名恰好回落到 `String.prototype`；�
 - 只选择一个 JavaScript 书源导出或分享时，生成以书源名称命名的 `.js` 原文。
 - 多选或混合选择 JavaScript 与声明式书源时，仍导出 JSON 书源容器。
 <!-- js-source-guide:end -->
+
+## 书源扩展 API（Rhino）
+
+以下用于 `mainJs` 和声明式 `@js:`，不是网页里的 WebView 接口。旧的 `ajax/post/getCookie/log(msg)` 仍可使用。默认同步模式的书源钩子返回普通值；启用下文的现代 `mainJs` 模式后，钩子可以返回 Promise。
+
+### 查询当前引擎与扩展能力
+
+`java.getCapabilities()` 返回本次可用能力的普通 JS 对象，适用于 `mainJs`、声明式 `@js:` 和书源请求头/动作脚本。每次取得独立对象，修改报告不会修改引擎或影响其他书源。
+
+```js
+var caps = java.getCapabilities();
+if (!caps.apis.requestAll) throw Error('当前版本缺少批量请求能力');
+var perBatch = caps.limits.maxBatchRequests; // 当前为 32
+// 现代语法必须放在字符串中按能力选择，避免旧解析器在分支执行前就报语法错误。
+var readName = caps.engine.syntax.optionalChaining
+    ? Function('book', 'return book?.name;')
+    : function(book) { return book == null ? undefined : book.name; };
+```
+
+|字段|含义|
+|---|---|
+|`apiVersion`|能力报告契约版本，当前为 `1`|
+|`engine.name / languageMode`|`Rhino` / `ES6`；语言模式不表示支持全部 ES6 及之后的特性|
+|`engine.syntax`|`letConst`、`arrowFunctions`、`templateLiterals`、`destructuring`、`defaultParameters`、`restParameters`、`spread`、`forOf`、`classes`、`optionalChaining`、`nullishCoalescing`、`asyncAwait` 的代表性探测结果|
+|`engine.builtins`|`Promise`、`Map`、`Set`、`Uint8Array`、`ArrayBuffer`、`TextEncoder`、`TextDecoder` 是否有内建构造函数|
+|`runtime`|默认 `evaluation:'synchronous'`；现代模式为 `'eventLoop'`，`modernMode`、`transpiledAsyncAwait`、`awaitableRequests`、`esModules`、`timers` 为 `true`；现代模式的 `topLevelAwait`、`importMetaUrl`、`fetch`、`abortController`、`byteStreams`、`asyncIteration`、`sourceMaps` 为 `true`|
+|`apis`|`request`、`requestAsync`、`requestAll`、`crypto`、`store`、`font`、`sign`、`image`、`dom`、`log`、`perf` 是否提供；不代表 OCR 等能力在所有输入上都能成功|
+|`limits`|`maxRequestBytes` / `maxResponseBytes` 均为 8 MiB，`maxBatchRequests:32`、`maxBatchConcurrency:8`、`maxBatchBytes` 为 16 MiB；实际并发还受 App 线程数设置影响|
+
+语法探测在干净作用域中执行，并在进程内缓存结果；书源自行定义的同名变量或 polyfill 不会改变报告。结果针对代表性写法，不是完整的 ECMAScript 一致性认证。`asyncAwait` 只探测函数声明能否解析；内建 `Promise` 存在也不代表 App 会等待它。默认模式钩子应返回普通值，网络并发使用 `requestAll`。现代模式使用下文的转译器与本地模块加载器；`engine.syntax` 始终报告 Rhino 原生能力，不把转译能力冒充为原生支持。
+
+新增的 `font/sign/image/dom/crypto/store` 命名空间使用显式属性访问（例如 `java.crypto`），不参与 `with(java)` 的裸名称解析，以免捕获旧书源的同名局部变量。Java 对象的 `in` 属性存在性检查也不包含这些命名空间；检测扩展接口请使用 `java.getCapabilities().apis` 或 `typeof java.crypto`。
+
+### 参数校验与错误处理
+
+扩展 API 内部的参数校验失败以 JS `TypeError` 抛出，例如无效 URL、非法超时、批量并发数超限或未知日志级别。可以统一检查 `e.name`、`e.message`；不要依赖错误消息全文。Java 方法分派阶段的参数数量/类型错误仍由 Rhino 处理。任务取消继续向外传播，不能作为网络失败或普通参数错误吞掉。
+
+```js
+try {
+    java.request('GET', '/relative-url');
+} catch (e) {
+    if (e instanceof TypeError) java.log('warn', e.message);
+    else throw e;
+}
+```
+
+### 请求与二进制
+
+```js
+// url 为书源提供的绝对 http(s) URL；null 表示不传头/正文/选项。
+// 简写：java.request('GET', url)、java.request('GET', url, headers)、
+//       java.request('POST', url, headers, body)。选项仍放第五个参数。
+function fetchChapter(url) {
+    var r = java.request('GET', url, {Accept: 'text/plain'}, null,
+        {responseType:'text', timeoutMs:10000, retries:1, followRedirects:true, proxy:false});
+    if (r.status !== 200) throw Error('HTTP ' + r.status);
+    var types = r.headers['content-type'] || []; // 小写键，每个值都是数组；重复头不折叠
+    return r.body; // 文本按 Content-Type 的 charset 解码，缺省 UTF-8
+}
+function postBytes(url) {
+    return java.request('POST', url, {'Content-Type':'application/octet-stream'},
+        new Uint8Array([0,255,128,65]), {responseType:'bytes'}).bytes; // Uint8Array，不解码文本
+}
+```
+
+- `proxy` 省略或 `true`：继承书源/系统代理；`false`：直连；字符串：使用指定代理。新接口使用 OkHttp 和系统 TLS 校验，以便逐跳执行重定向策略，不经 Cronet。
+- `responseType` 省略或为 `'both'` 时仍返回 `{status,headers,body,bytes}`，旧书源无需修改。`'text'` 只解码 `body` 字符串，不创建 `bytes`；`'bytes'` 只返回 `bytes`（`Uint8Array`），不解码也不返回 `body`。三种模式都有 `status` 和 `headers`；空响应的正文是空字符串或零长度字节数组，不是 `null`。
+- `timeoutMs` 单位为毫秒，请求准备完毕后开始计时，覆盖排队、重试、重定向和读取正文；`retries` 为额外尝试次数 0–3，默认 0。仅传输错误或 HTTP 502/503/504 重试；服务器要求稍后再试（`Retry-After` 非零）时直接返回，不提前重发。POST 等非幂等方法还须显式 `retryNonIdempotent:true`。4xx/5xx 正常返回 `status`，传输失败可 `try/catch`。
+- 默认跟随最多 10 次重定向；`followRedirects:false` 返回原始 3xx。换源（协议、主机或端口变化）不转发自定义请求头；源登录头仅用于同源请求。`bytes` 是响应实体，不是流；默认由 OkHttp 透明解压，自行设置 `Accept-Encoding` 时须处理相应编码。请求与响应均限 8 MiB。
+- 请求头规则内也可以调用 `java.request`。内层请求不会再次执行同一书源的请求头规则；它需要的自定义头请显式传入。
+
+### 批量请求：并行读取分页目录
+
+`java.requestAll(requests[, opts])` 在网络层并发，Rhino 调用仍是同步的，不需要 `Promise` 或 `await`。返回数组与输入**一一对应、顺序相同**，不是按先下载完的页面排序。
+
+```js
+// pageUrls 已按目录页码排列，每页约定返回 {chapters:[...]}。
+function fetchTocPages(pageUrls) {
+    var chapters = [];
+    for (var offset = 0; offset < pageUrls.length; offset += 32) {
+        var pages = java.requestAll(pageUrls.slice(offset, offset + 32), {
+            responseType:'text', concurrency:3, timeoutMs:10000
+        });
+        pages.forEach(function(page, i) {
+            if (page.error || page.status !== 200) {
+                // 不悄悄返回缺页目录；也可在这里记录失败页，稍后单独重试。
+                throw Error('目录第 ' + (offset+i+1) + ' 页：' + (page.error ? page.error.code : 'HTTP ' + page.status));
+            }
+            chapters = chapters.concat(JSON.parse(page.body).chapters);
+        });
+    }
+    return chapters;
+}
+```
+
+- `requests` 必须是 JS 数组，最多 32 项；空数组返回 `[]`。每项可以是绝对 HTTP(S) URL（GET），或 `{url, method?, headers?, body?, opts?}`。批次 `opts` 中的 `responseType`、`timeoutMs`、`retries`、`retryNonIdempotent`、`proxy` 和 `followRedirects` 是各项的默认值；条目内的 `opts` 可逐项覆盖。
+- `concurrency` 为 1–8 的整数，默认 4；实际并发还受 App 线程数设置和书源并发率限制。整批请求头和上传正文准备好之后，才开始各项的超时计时；等待本批空位或书源限速也计时。
+- 收到 HTTP 响应的条目返回与 `request` 相同的字段，另有 `error:null`，包括 404/503。单项失败返回 `{status:0,headers:{},error:{code,message}}`，没有 `body`/`bytes`，其余项继续。`code` 可能为 `invalid_request`（条目参数错误）、`timeout`、`network_error`、`response_too_large`（单项超限）或 `request_error`（例如重定向过多）。
+- 单个请求体、单个响应体各限 8 MiB；整批待上传的请求体合计最多 16 MiB。`maxTotalBytes` 限制整批读取的响应实体字节数（1 至 16777216，默认 16 MiB，包含重试及中途失败已读的字节），不是 JS/JVM 内存占用上限。批次参数非法、上传总量超限或响应总量超限会**整批抛错**，不会返回部分数组。响应总量超限会取消在途请求；书源任务被取消时也会关闭在途请求并停止排队项，不返回逐项错误。
+
+### 摘要、加密、protobuf
+
+```js
+var c = java.crypto;
+var md5 = c.md5('abc'), sha1 = c.sha1('abc'), sha256 = c.sha256('abc'); // 小写 hex
+var mac = c.hmac('sha256','key','message'); // 算法、密钥、消息
+var b64 = c.base64Encode(new Uint8Array([0,255])); // AP8=
+var bytes = c.base64Decode(b64);                   // Uint8Array；可选第二参 'text'
+var cipher = c.aesEncrypt('章节');                  // CBC，按源默认密钥，输出 Base64
+var text = c.aesDecrypt(cipher, {output:'text'});   // 还原 UTF-8 字符串
+var opts = {mode:'ECB',key:'0123456789abcdef',output:'bytes'};
+var encryptedBytes = c.aesEncrypt('章节',opts);
+var originalBytes = c.aesDecrypt(encryptedBytes,opts);
+function roundTripRsa(publicPem, privatePem, value) {
+    var encrypted = c.rsaEncrypt(value, publicPem); // X.509 PUBLIC KEY
+    return c.rsaDecrypt(encrypted, privatePem, {output:'text'}); // PKCS#8 PRIVATE KEY
+}
+var schema = {id:{id:1,type:'varint'},points:{id:2,type:'fixed32',repeated:true},
+              title:{id:3,type:'string'},stamp:{id:4,type:'fixed64'},payload:{id:5,type:'bytes'}};
+var wire = c.protobuf.encode(schema,{id:'18446744073709551615',points:[1,2],title:'阅读',stamp:'0',payload:[0,255]});
+var message = c.protobuf.decode(schema,wire); // message.id 保留全部 64 位
+```
+
+密钥和 IV 的字符串均按 UTF-8，不是十六进制；二进制可用 `Uint8Array`/`ArrayBuffer`/字节数组。AES 支持 CBC/ECB、`padding:'pkcs7'`（默认）或 `'none'`；传显式 CBC `iv` 时密文不带前缀，否则随机 16 字节 IV 附在密文开头。默认密钥由本机 Android Keystore 保护，不随备份迁移；跨设备互通请传显式 key。ECB 仅用于兼容原协议。RSA 默认 OAEP SHA-256（MGF1 也是 SHA-256），旧协议可传 `{padding:'pkcs1'}`，仅用于单块短消息。加密默认 Base64、解密默认字节；`output` 也可指定 `'bytes'` 或 `'base64'`。
+
+protobuf 只处理表中列出的字段，不需要 `.proto` 或动态加载代码。`varint`、`fixed64` 为无符号整数，解码始终返回十进制字符串；大于 JS 安全整数的值必须以字符串传入。重复数值支持读 packed/unpacked，写 unpacked；未知字段跳过。
+
+### 分源存储、日志和计时
+
+```js
+java.store.set('prefs',{font:'large'},3600); // TTL 秒；省略或 0 表示不过期
+var prefs = java.store.get('prefs');         // JSON 值；不存在或已过期返回 null
+var removed = java.store.remove('prefs');    // 是否删除了现存值
+var timer = java.perf('解析目录');
+java.log('info','开始解析');                  // debug/info/warn/error（大小写均可）
+var elapsedMs = timer.end();                 // 毫秒；重复 end() 不二次记日志
+```
+
+存储以 `bookSourceUrl` 隔离，每源 1 MiB（UTF-8 持久化数据含键和元数据），键最多 1024 UTF-8 字节。超配额抛错，先前内容不变；不是全局 `cache`，不接受函数。计时器按实例独立，同名可嵌套。
+
+### 字体、签名、图片和 DOM 插件
+
+规则内直接注册并使用。纯 JS 源还可以用 `config.sourceApiVersion: 1` 显式启用 `setup(api)`：导入检查时不调用，运行时在每次业务钩子前调用。同名旧函数不会被自动执行。注册是本次规则调用私有的，函数不能写入 `store` 或跨线程复用；可复用代码放已有 `jsLib` 中。
+
+```js
+// mainJs 配置示意；保留书源自己的 search/getChapters/getContent 等函数。
+var config = {bookSourceUrl:'https://fixture.invalid',bookSourceName:'本地示例',sourceApiVersion:1};
+function setup(api) {
+    api.font.register('spaces',function(text){ return text.replace(/\u3000/g,' '); });
+    api.sign.register('demo',function(headers,params){
+        headers['X-Content-Digest'] = api.crypto.sha256(params.text);
+        return {headers:headers,params:params};
+    });
+}
+function example() {
+    java.store.set('font:basic',{'\uE001':'阅','🟦':'读'});
+    var a = java.font.decode('\uE001🟦！','basic'); // 阅读！；未映射的码点原样保留
+    var b = java.font.decode('a　b','spaces');    // 自定义 decoder 优先于同名表
+    var signed = java.sign.apply('demo',{}, {text:a}); // 原始 headers/params 不会被修改
+    var doc = java.dom.parse('<section><a href="/c">正文</a></section>','https://fixture.invalid/');
+    var link = doc.first('section > a'); // 无匹配返回 null
+    return [link.attr('abs:href'), link.text(), link.parent().tag(), doc.select('a').length,
+            doc.xpath('//a')[0].html(), link.parent().children().length, b, signed.headers];
+}
+function readImage(url) {
+    var r = java.request('GET',url,null,null,{responseType:'bytes'}); // 图片只取字节
+    if (r.status !== 200) throw Error('HTTP '+r.status);
+    return {sha256: java.image.hash(r.bytes), text: java.image.ocr(r.bytes)};
+}
+```
+
+`dom.parse` 仅解析传入的 HTML，不加载子资源。CSS/XPath 返回元素数组（最多 2048 项）；XPath 请用元素表达式，如 `//a`，再以 `text()/attr()` 取值。图片哈希是原始文件字节的 SHA-256，不是感知哈希。OCR 仅识别传入的编码图片，不读取屏幕、路径或 URL；上限 8 MiB / 400 万像素，使用本机中文 ML Kit。30 秒超时，离开书源任务会取消等待；底层已提交的识别任务结束后才释放位图。
+
+
+### 现代 mainJs：async/await、模块与定时器
+
+在 `mainJs` 的第一条注释中显式启用（允许前导空白和 BOM）：
+
+```js
+// @legado-js: modern
+export const config = {
+    bookSourceUrl: 'https://example.com',
+    bookSourceName: '现代 JS 示例',
+    sourceApiVersion: 1,
+    modules: {
+        './lib/title.js': "export function clean(text) { return text.trim(); }"
+    }
+};
+
+import { clean } from './lib/title.js';
+
+export async function search(key, page) {
+    const response = await java.requestAsync(
+        'GET', config.bookSourceUrl + '/search?q=' + encodeURIComponent(key) + '&page=' + page
+    );
+    // 按站点协议解析 response.body，转换为阅读原有的搜索结果字段。
+    const items = JSON.parse(response.body);
+    return items.map(item => ({
+        name: clean(item.name),
+        bookUrl: item.url,
+        author: item.author || ''
+    }));
+}
+
+export async function getChapters(book) {
+    const response = await java.requestAsync('GET', book.bookUrl + '/chapters');
+    return JSON.parse(response.body); // 每项仍须符合原有目录字段约定
+}
+
+export async function getContent(chapter, book, nextChapterUrl) {
+    const response = await java.requestAsync('GET', chapter.url);
+    return response.body;
+}
+```
+
+实际执行器仍是 Rhino。App 内置固定版本 Babel 7.28.5，在私有编译作用域中把现代语法和模块转为兼容代码；编译结果按源码与文件名缓存。首次使用要初始化转译器，耗时和内存高于同步书源；运行时不下载编译器。普通旧书源、声明式 `@js:`、`jsLib`、登录和请求头脚本不会自动转译。`eval`/`Function` 中动态生成的现代代码也不会自动转译。
+
+现代模式的 `search/getBookInfo/getChapters/getContent` 等 `mainJs` 钩子，以及显式启用的 `setup` 可以返回普通值或 Promise，App 等待完成后沿用原来的结果格式。顶层现在可以使用 `await` 完成初始化，也可继续在 `setup` 中返回 Promise。顶层异步操作必须被 `await` 或由入口返回的 Promise 链等待；游离任务不会自动延长调用。返回结果后，尚未完成的请求、响应流和全部定时器会取消清理。
+
+导入现代书源时只读取静态配置与函数声明，不执行顶层代码、模块或 `setup`。`config` 必须是可静态读取的字面量对象（字符串、数字、布尔、null、数组、对象，无表达式求值）；业务代码仍可使用完整转译语法。入口钩子使用具名函数声明、函数表达式变量或箭头函数变量；可加 `export`，不支持默认导出整个钩子对象。
+
+#### await 网络请求与并发
+
+`java.requestAsync(method, url, headers?, body?, opts?)` 参数、响应格式与 `java.request` 一致，返回 Promise。传参错误同步抛 `TypeError`；传输错误拒绝 Promise，可用 `try/catch` 捕获。HTTP 4xx/5xx 仍返回响应，由书源检查 `status`。
+
+```js
+async function loadPair(urlA, urlB) {
+    try {
+        const [a, b] = await Promise.all([
+            java.requestAsync('GET', urlA, null, null, {timeoutMs: 10000}),
+            java.requestAsync('GET', urlB, null, null, {responseType: 'bytes'})
+        ]);
+        return {text: a.body, bytes: b.bytes};
+    } catch (error) {
+        java.log('warn', error.message);
+        throw error;
+    }
+}
+```
+
+两个请求在后台并行执行，所有 JS 回调、响应对象和 `Uint8Array` 创建都在本次调用的 JS 线程中完成。每次调用最多提交 32 个异步请求，最多同时运行 8 个（还受 App 线程数设置影响）；全部异步上传、下载各有 16 MiB 总预算，单请求沿用 8 MiB 限制。App 任务取消会传播给网络请求与事件循环。
+
+#### 本地 ES 模块
+
+支持静态 `import`、具名/默认 `export`、转导出和动态 `import()`。模块转成 CommonJS，在本次调用内缓存，循环依赖使用 CommonJS 的部分导出语义；不承诺完整原生 ESM 的循环绑定与初始化语义。不同调用各有自己的模块状态。
+
+模块优先从 `config.modules` 中读取，否则从当前书源隔离的 `java.store` 读取字符串。持久模块的键为 `module:` 加规范化绝对路径，例如：
+
+```js
+// 可在一次 setup 中保存，后续调用可用 import 引入。
+java.store.set('module:/lib/sign.js', "export function sign(s){return s + ':v1'}");
+// 对应：import { sign } from './lib/sign.js';
+// 或：const { sign } = await import('./lib/sign.js');
+```
+
+主文件为 `/main.js`，相对路径按导入文件解析，模块名须以 `.js` 结尾。每次调用最多 32 个依赖模块、总源码上限 1 Mi 字符，单文件上限 512 Ki 字符；持久模块还受 `java.store` 原有配额和 TTL 约束。不会自动访问 URL、设备文件、Node 内建模块或 npm。需要 npm 库时，应先将适用的纯 JS 库整理成本地模块。支持顶层 `await`（含 `for await`）与 `import.meta.url`，后者是 `legado:/main.js` 或 `legado:/lib/name.js` 这样的本地标识。静态依赖在导入方继续执行前完成初始化；含异步初始化的循环依赖会报告 `Async module cycle` 和路径，不会一直等待。同步循环仍使用 CommonJS 部分导出语义。
+
+#### 受控定时器
+
+提供 `setTimeout(fn, delay, ...args)`、`setInterval(fn, delay, ...args)`、`clearTimeout(id)`、`clearInterval(id)` 和 `queueMicrotask(fn)`。定时器只接收函数，延迟范围 0～30000 毫秒；零间隔 interval 按最少 1 毫秒处理。
+
+```js
+async function waitThenRead(url) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    return (await java.requestAsync('GET', url)).body;
+}
+```
+
+每次调用最多 64 个活动定时器、1024 次定时回调，整个现代运行阶段最多 30 秒（含请求等待；不含主文件首次转译）。定时器在等待入口或 `setup` 返回的 Promise 时运行，属于本次调用；不会在阅读页面后台常驻。没有活动请求、定时器却始终未完成的 Promise 会立即报错，避免无限等待。耗时 JS 循环同样受取消与时间预算约束。
+
+
+#### fetch、取消与超时
+
+现代模式提供 `fetch`、`Headers`、`Request`、`Response`。收到响应头即返回 Response，正文按需读取；HTTP 4xx/5xx 不会自动抛错。`response.headers.get(name)` 不区分大小写。支持 `text()`、`json()`、`arrayBuffer()`、`bytes()`，正文只能消费一次。请求正文接受字符串、URLSearchParams、文本型 FormData、ArrayBuffer 或 typed array。FormData 目前仅支持文本字段；fetch 会自动生成 multipart boundary 并设置匹配的 Content-Type。
+
+```js
+async function loadJson(url) {
+    return withTimeout(async signal => {
+        const response = await fetch(url, {
+            signal,
+            headers: {'Accept': 'application/json'},
+            redirect: 'follow', // follow / manual / error
+            legado: {timeoutMs: 10000, retries: 1, proxy: false}
+        });
+        if (!response.ok) throw Error('HTTP ' + response.status);
+        return await response.json();
+    }, 12000);
+}
+```
+
+`legado` 接受 `java.request` 的网络选项，响应固定以字节流读取。`proxy:false` 禁用代理。`AbortController.abort(reason)` 能取消底层连接；`signal.throwIfAborted()`、`AbortSignal.abort(reason)`、`AbortSignal.timeout(ms)`、`AbortSignal.any(signals)` 可组合使用。`withTimeout(factory, ms, {signal}?)` 给 factory 传入取消信号；必须将此信号传给 fetch 或 sleep，才能取消其中的工作。时长范围 0～30000 毫秒；`sleep(ms, {signal}?)` 同样可取消。
+
+`mapConcurrent(values, limit, asyncFn)` 保持结果顺序，限制活动任务数量（1～8），最多 1024 项；出现错误后停止分配新任务，已运行的任务仍由其取消信号或调用结束负责回收。
+
+流式响应会占用网络并发槽，直到正文读完或取消。批量抓取时，应在 `mapConcurrent` 的回调内读完正文，例如 `await mapConcurrent(urls, 4, async url => (await fetch(url)).text())`。同时打开超过并发上限的响应、等待全部响应头后才读取正文，会让后续请求一直等待空位；不再需要的响应请调用 `response.body.cancel()`。
+
+#### 字节流、异步迭代和 SSE
+
+`response.body.getReader().read()` 返回 `{done, value}`，value 是 Uint8Array；可 `await reader.cancel()` 关闭连接，然后 `reader.releaseLock()`。也可直接异步迭代，`break`、`return` 和异常退出会取消流。
+
+```js
+async function readTextStream(url) {
+    const response = await fetch(url);
+    const decoder = new TextDecoder('utf-8', {fatal: true});
+    let text = '';
+    for await (const bytes of response.body) {
+        text += decoder.decode(bytes, {stream: true});
+    }
+    return text + decoder.decode();
+}
+
+async function firstEvent(url) {
+    const response = await fetch(url, {headers: {Accept: 'text/event-stream'}});
+    for await (const event of readSSE(response)) {
+        // event: {event, data, id, retry?}；多行 data 用换行连接。
+        return event.data;
+    }
+    return '';
+}
+```
+
+`readSSE(response)` 处理分块 UTF-8、CR/LF/CRLF、多行 data、注释、event/id/retry 字段；单事件上限 1 Mi 字符。它不自动重连，不会在规则返回后继续监听；仍受整次调用 30 秒与下载预算限制。
+
+也可 `new ReadableStream({start(controller), pull(controller), cancel(reason)})` 构建字节流。仅接受 Uint8Array 块，按读者需求触发 pull，排队数据最多 8 MiB；同一 reader 不允许同时发起多个 read。
+
+#### URL 与文本编码
+
+```js
+const url = new URL('/search', 'https://example.org');
+url.searchParams.set('q', '阅读');
+url.searchParams.append('tag', '小说');
+const encoded = new TextEncoder().encode('阅读😀');
+const decoded = new TextDecoder('utf-8').decode(encoded);
+```
+
+URL 的 search 与 searchParams 双向同步；URLSearchParams 支持重复键、append/set/get/getAll/has/delete/sort、迭代。FormData 支持文本字段的 append/set/get/getAll/has/delete、forEach 与迭代，保留重复字段和插入顺序；字段名不能包含 CR、LF 或 NUL，双引号与反斜杠会转义。TextEncoder 提供 UTF-8 encode/encodeInto；TextDecoder 支持流式 decode、fatal、ignoreBOM，编码支持 UTF-8、UTF-16LE/BE、Windows-1252（含 latin1/ascii 别名）、GB18030（含 gbk/gb2312 别名）、Big5。
+
+这些接口是适合书源的有限 Web API：URL 只支持 HTTP(S)，解析基于 OkHttp，部分规范化细节与浏览器不同；没有 Blob、文件型 FormData、完整浏览器 Request、BYOB、tee、pipeTo/pipeThrough。使用 FormData 时不要手动填写与实际正文 boundary 不一致的 Content-Type。实时响应流不支持 clone()，内存 Response 可以 clone()。不提供浏览器 DOM 全局环境或 Node 环境。
+
+#### 模块版本、别名与库包
+
+配置可声明精确版本与依赖，不支持 semver 范围或自动下载。模块仍按书源隔离。
+
+```js
+export const config = {
+    // 其它书源配置……
+    moduleBundle: true,
+    moduleManifest: {
+        aliases: {signer: '/lib/sign.js'},
+        versions: {'/lib/sign.js': '1.0.0'},
+        dependencies: {'/main.js': {'/lib/sign.js': '1.0.0'}}
+    }
+};
+// import {sign} from 'signer';
+```
+
+`config.modules` 优先，其次是 `java.store` 的单模块键，最后是当前书源的库包。配置的 manifest 会覆盖库包同名声明；`moduleBundle:true` 开启库包 manifest 加载。库包源码可随时作为缺失模块的后备。
+
+```js
+const bundle = {
+    formatVersion: 1,
+    modules: {'/lib/sign.js': 'export function sign(s){return s+":v1"}'},
+    manifest: {
+        aliases: {signer: '/lib/sign.js'},
+        versions: {'/lib/sign.js': '1.0.0'},
+        dependencies: {'/main.js': {'/lib/sign.js': '1.0.0'}}
+    }
+};
+java.modules.validate(bundle);      // {valid:true,moduleCount:1}，不执行模块
+java.modules.importBundle(bundle);  // 完整校验后整体替换，失败保留旧包
+const copy = java.modules.exportBundle(); // 无库包时返回 null
+java.modules.removeBundle();
+```
+
+库包持久化沿用 java.store 容量限制；JSON 开销计入配额。导入时校验路径、模块数、源码量、可编译性、静态 import 存在性和精确依赖版本。不会执行被导入的模块，也不会自动安装其依赖；下一次调用重新加载已更新的包。
+
+#### 错误定位与编译资源
+
+现代转译保留 Source Map。入口与模块异常尽量映射到原始模块路径、行列；未映射位置标记 generated。未处理 Promise 拒绝记录为 ERROR 日志，已 catch 的错误不重复报告。动态 eval/Function 的代码没有原文件映射。
+
+```js
+java.log('debug', JSON.stringify(java.modules.compilerStats()));
+// cacheHits/cacheMisses/cachedChars/compileMs/initializationMs/compilerLoaded
+java.modules.clearCompilerCache();      // 只清编译结果
+java.modules.clearCompilerCache(true);  // 同时释放私有 Babel 编译作用域
+```
+
+编译缓存为进程内 2 Mi 字符 LRU（含源码、映射和转译结果），不持久化到磁盘。统计为进程累计值。系统报告内存紧张时，App 在后台清缓存并释放编译器，下一次现代调用重新初始化；运行中的书源作用域不受影响。首次初始化时间需要结合具体手机测量，不能用缓存命中次数代表真机性能。单次调用最多 4096 个异步操作及 65536 个被跟踪的 Promise，避免无限流和微任务耗尽资源。

@@ -1,8 +1,11 @@
+import type { ReaderChapter } from '@/utils/readerMedia'
+import { mediaRequestUrl } from '@/utils/mediaProgress'
 /** https://github.com/gedoor/legado/tree/master/app/src/main/java/io/legado/app/api */
 /** https://github.com/gedoor/legado/tree/master/app/src/main/java/io/legado/app/web */
 
 import type { webReadConfig } from '@/web'
 import ajax from './axios'
+import type { NotebookNote, NotebookPage, NotebookSave } from '@/notebook'
 import {
   bindSourceApiTokenEndpoint,
   getSourceApiToken,
@@ -20,6 +23,7 @@ import type {
 } from '@/book'
 import type { BookSoure, Source } from '@/source'
 import type { SourceCheckState } from '@/utils/sourceCheckState'
+import type { ExploreKind, ExplorePage, ExploreSource } from '@/explore'
 
 export type LeagdoApiResponse<T> = {
   isSuccess: boolean
@@ -31,6 +35,8 @@ export type LegacyReviewSession = {
   id: string
   nonce: string
 }
+
+export type ChapterEditSession = { editId: string; title: string; content: string }
 
 export let legado_http_entry_point = ''
 export let legado_webSocket_entry_point = ''
@@ -85,6 +91,20 @@ const saveBookProgressWithBeacon = (bookProgress: BookProgress) => {
   )
 }
 
+const getNotebookNotes = (bookUrl = '', query = '', offset = 0, signal?: AbortSignal) =>
+  ajax.get<LeagdoApiResponse<NotebookPage>>('getNotebookNotes', {
+    params: { url: bookUrl || undefined, query, offset, limit: 40, _: Date.now() }, signal,
+  })
+const saveNotebookNote = (note: NotebookSave) =>
+  ajax.post<LeagdoApiResponse<NotebookNote>>('saveNotebookNote', note)
+const deleteNotebookNote = (note: Pick<NotebookNote, 'time' | 'revision'>) =>
+  ajax.post<LeagdoApiResponse<boolean>>('deleteNotebookNote', { time: note.time, revision: note.revision })
+
+const openChapterEdit = (bookUrl: string, chapterIndex: number) =>
+  ajax.get<LeagdoApiResponse<ChapterEditSession>>('openChapterEdit', { params: { url: bookUrl, index: chapterIndex } })
+const saveChapterEdit = (editId: string, content: string) =>
+  ajax.post<LeagdoApiResponse<boolean>>('saveChapterEdit', { editId, content })
+
 const getBookShelf = () => ajax.get<LeagdoApiResponse<Book[]>>('getBookshelf')
 
 const getChapterList = (/** @type {string} */ bookUrl: string) =>
@@ -92,16 +112,40 @@ const getChapterList = (/** @type {string} */ bookUrl: string) =>
     'getChapterList?url=' + encodeURIComponent(bookUrl),
   )
 
+let contentRequestId = 0
 const getBookContent = (
   /** @type {string} */ bookUrl: string,
   /** @type {number} */ chapterIndex: number,
+  signal?: AbortSignal,
 ) =>
   ajax.get<LeagdoApiResponse<string>>(
     'getBookContent?url=' +
       encodeURIComponent(bookUrl) +
       '&index=' +
       chapterIndex,
+    { signal, params: { _: `${Date.now()}-${++contentRequestId}` } },
   )
+
+const getReaderChapter = (bookUrl: string, chapterIndex: number, signal?: AbortSignal) =>
+  ajax.get<LeagdoApiResponse<ReaderChapter>>('getReaderChapter', {
+    params: { url: bookUrl, index: chapterIndex, _: `${Date.now()}-${++contentRequestId}` }, signal,
+  })
+const getReaderMediaUrl = (token: string, source: string) =>
+  mediaRequestUrl(legado_http_entry_point, token, source)
+const closeReaderMedia = (token: string) => {
+  const url = new URL('closeReaderMedia', legado_http_entry_point)
+  url.searchParams.set('token', token)
+  void fetch(url, { method: 'POST', keepalive: true }).catch(() => {})
+}
+
+export type SearchChapterContent = { index: number; title: string; content?: string | null; error?: string | null }
+
+const getBookContentForSearch = (bookUrl: string, indexes: number[], replace: boolean, signal: AbortSignal) =>
+  ajax.get<LeagdoApiResponse<SearchChapterContent[]>>('getBookContentForSearch', {
+    params: { url: bookUrl, indexes: indexes.join(','), replace },
+    signal,
+    timeout: 15000,
+  })
 
 const getReviewSummary = (bookUrl: string, chapterIndex: number) =>
   ajax.get<LeagdoApiResponse<ReviewSummary>>('getReviewSummary', {
@@ -166,6 +210,24 @@ const getLegacyReviewPageUrl = (session: LegacyReviewSession) => {
   url.searchParams.set('nonce', session.nonce)
   return url.toString()
 }
+
+// 发现分类与联网由手机书源引擎执行。
+const getExploreSources = (signal?: AbortSignal) =>
+  ajax.get<LeagdoApiResponse<ExploreSource[]>>('getExploreSources', { signal })
+const getExploreKinds = (sourceUrl: string, signal?: AbortSignal) =>
+  ajax.get<LeagdoApiResponse<ExploreKind[]>>('getExploreKinds', {
+    params: { sourceUrl }, signal, timeout: 50_000,
+  })
+const exploreBooks = (sourceUrl: string, url: string, page: number, signal?: AbortSignal) =>
+  ajax.get<LeagdoApiResponse<ExplorePage>>('exploreBooks', {
+    params: { sourceUrl, url, page }, signal, timeout: 50_000,
+  })
+
+// Search exactly one saved source, using the same native rule/JS engine as Android.
+const searchSourceBooks = (sourceUrl: string, key: string, page: number, signal?: AbortSignal) =>
+  ajax.get<LeagdoApiResponse<ExplorePage & { sourceName: string }>>('searchSourceBooks', {
+    params: { sourceUrl, key, page }, signal, timeout: 50_000,
+  })
 
 // webSocket
 const search = (
@@ -353,6 +415,18 @@ const getProxyImageUrl = (
 }
 
 export default {
+  getNotebookNotes,
+  saveNotebookNote,
+  deleteNotebookNote,
+  openChapterEdit,
+  saveChapterEdit,
+  getReaderChapter,
+  getReaderMediaUrl,
+  closeReaderMedia,
+  getExploreSources,
+  getExploreKinds,
+  exploreBooks,
+  searchSourceBooks,
   getReadConfig,
   saveReadConfig,
   saveBookProgress,
@@ -360,6 +434,7 @@ export default {
   getBookShelf,
   getChapterList,
   getBookContent,
+  getBookContentForSearch,
   getReviewSummary,
   getReviewDetail,
   getReviewReplies,

@@ -81,10 +81,6 @@ type BookSoure = BaseSource & {
   // 段评规则
   ruleReview?: ReviewRule
 }
-type RuleSearch = {
-  checkKeyWord?: string
-  [prop: string]: string
-}
 type ReviewRule = {
   reviewUrl?: string
   avatarRule?: string

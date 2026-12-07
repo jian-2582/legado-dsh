@@ -254,6 +254,8 @@ const beforeUnload = (event: BeforeUnloadEvent) => {
   event.returnValue = ''
 }
 
+// Searching executes the saved source; protect an unsaved script when leaving this editor.
+onBeforeRouteLeave(to => to.name === 'sourceSearch' ? confirmDiscard() : true)
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 </script>

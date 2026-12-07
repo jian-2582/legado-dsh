@@ -1,3 +1,4 @@
+import { isCancel } from 'axios'
 import type { AxiosResponse } from 'axios'
 import type { LeagdoApiResponse } from './api'
 import API, {
@@ -9,12 +10,10 @@ import API, {
 import ajax from './axios'
 import { validatorHttpUrl } from '@/utils/utils'
 
-import { createApp } from 'vue'
-import App from '@/App.vue'
-import store, { useConnectionStore } from '@/store'
+import { useConnectionStore } from '@/store/connectionStore'
 
-createApp(App).use(store)
-const connectionStore = useConnectionStore()
+// Resolve after main.ts installs Pinia; eager App/store imports form a startup cycle.
+const connectionStore = () => useConnectionStore()
 
 const LeagdoApiResponseKeys: string[] = Array.of('isSuccess', 'errorMsg')
 
@@ -43,19 +42,20 @@ const responseCheckInterceptor = (resp: AxiosResponse) => {
     notification.warning({ message: '后端返回内容格式错误', grouping: true })
     throw new Error('后端返回内容格式错误')
   }
-  connectionStore.setConnectType('primary')
-  connectionStore.setConnectStatus('已连接 ' + legado_http_entry_point)
+  connectionStore().setConnectType('primary')
+  connectionStore().setConnectStatus('已连接 ' + legado_http_entry_point)
   return resp
 }
 
 const axiosErrorInterceptor = (err: unknown) => {
   if (err === 'cancel' || err === 'close') throw err
+  if (isCancel(err)) throw err
   notification.error({
     message: '后端连接失败，请检查阅读WEB服务或者设置其它可用链接',
     grouping: true,
   })
-  connectionStore.setConnectType('danger')
-  connectionStore.setConnectStatus('连接异常')
+  connectionStore().setConnectType('danger')
+  connectionStore().setConnectStatus('连接异常')
   throw err
 }
 // http全局
@@ -63,8 +63,8 @@ ajax.interceptors.response.use(responseCheckInterceptor, axiosErrorInterceptor)
 // websocket
 setWebsocketOnError(axiosErrorInterceptor)
 setWebsocketOnMessage(() => {
-  connectionStore.setConnectType('primary')
-  connectionStore.setConnectStatus('已连接 ' + legado_http_entry_point)
+  connectionStore().setConnectType('primary')
+  connectionStore().setConnectStatus('已连接 ' + legado_http_entry_point)
 })
 /**
  * 按照阅读的默认规则 解析阅读HTTP WebSocket API入口地址
