@@ -1,12 +1,15 @@
 version: 2
 
 updates:
+  # Gradle：按月检查。AGP、Kotlin 这类跨大版本升级必须人工验证，
+  # 自动 PR 只作提票，不指望它自己合入。
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 3
     groups:
       kotlin_KSP:
         patterns:
@@ -16,13 +19,24 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 3
 
+  # Web 前端依赖：只接受 patch 级自动提。
+  # minor/major 一律不自动开 PR——shaka-player 4→5、@vue/tsconfig 0.5→0.9
+  # 这类跨版本变更没法靠自动 PR 合入，只会堆在列表里积灰。
+  # 需要升 minor/major 时手动指定版本。
   - package-ecosystem: "npm"
     directory: "/modules/web"
     schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
