@@ -181,6 +181,43 @@ class McpServiceContractTest {
     }
 
     @Test
+    fun `local DSH managed TOC is read from database until explicitly unlocked`() {
+        val localBook = projectFile("app/src/main/java/io/legado/app/model/localBook/LocalBook.kt")
+        val parser = localBook
+            .substringAfter("fun getChapterList(book: Book, forceParse: Boolean = false)")
+            .substringBefore("fun getContent(book: Book, chapter: BookChapter")
+        assertTrue(parser.contains("!forceParse && TocLock.isLocked(book.bookUrl)"))
+        assertTrue(parser.contains("appDb.bookChapterDao.getChapterList(book.bookUrl)"))
+        assertTrue(parser.indexOf("if (!forceParse && TocLock.isLocked") < parser.indexOf("val chapters = when"))
+
+        val tocEditor = projectFile("app/src/main/java/io/legado/app/ui/book/toc/TocViewModel.kt")
+        val explicitReparse = tocEditor.substringAfter("fun upBookTocRule(")
+            .substringBefore("fun reverseToc(")
+        assertTrue(explicitReparse.contains("LocalBook.getChapterList(book, forceParse = true)"))
+        assertTrue(explicitReparse.contains("TocLock.unlock(book.bookUrl)"))
+    }
+
+    @Test
+    fun `modern source runtime tools use the shared Rhino engine`() {
+        val server = projectFile("app/src/main/java/io/legado/app/web/mcp/McpToolServer.kt")
+        val runtimeTools = server.substringAfter("private fun registerJsRuntimeTools")
+            .substringBefore("private fun registerChapterTools")
+
+        assertTrue(server.contains("registerJsRuntimeTools(it)"))
+        assertTrue(runtimeTools.contains("name = \"js_runtime_capabilities\""))
+        assertTrue(runtimeTools.contains("name = \"call_js_source_function\""))
+        assertTrue(runtimeTools.contains("RhinoScriptEngine.inScope(scope, context)"))
+        assertTrue(runtimeTools.contains("SourceCapabilities.snapshot(modernModeOverride = modern)"))
+        assertTrue(runtimeTools.contains("JsSourceEngine(source, context).callFunctionWithValues(function, values)"))
+        assertTrue(runtimeTools.contains("Debug.startSimpleDebug(collector, source.getKey())"))
+        assertTrue(runtimeTools.contains("Debug.cancelDebug(collector)"))
+        assertTrue(runtimeTools.contains("openWorldWriteToolAnnotations"))
+        assertTrue(runtimeTools.contains("localReadToolAnnotations"))
+
+
+    }
+
+    @Test
     fun `tools publish conservative behavior annotations`() {
         val tools = projectFile("app/src/main/java/io/legado/app/web/mcp/McpToolServer.kt")
         val registrations = tools.substringAfter("private fun registerTools")

@@ -1,5 +1,8 @@
 package io.legado.app.web.mcp
 
+import com.script.buildScriptBindings
+import com.script.rhino.RhinoModernCompiler
+import com.script.rhino.RhinoScriptEngine
 import com.script.rhino.runScriptWithContext
 import io.legado.app.api.ReturnData
 import io.legado.app.api.controller.BookSourceController
@@ -13,6 +16,7 @@ import io.legado.app.help.http.CookieManager
 import io.legado.app.help.http.CookieStore
 import io.legado.app.help.http.HttpLogRecord
 import io.legado.app.help.source.SourceHelp
+import io.legado.app.help.sourceapi.SourceCapabilities
 import io.legado.app.model.CheckSource
 import io.legado.app.model.CheckSourceResult
 import io.legado.app.model.Debug
@@ -101,6 +105,8 @@ object McpToolServer {
             ),
         ).also {
             registerTools(it)
+            registerJsRuntimeTools(it)
+            registerChapterTools(it)
             registerResources(it)
         }
     }
@@ -234,6 +240,178 @@ object McpToolServer {
         }
     }
 
+    private fun registerJsRuntimeTools(server: Server) {
+        server.addTool(
+            name = "js_runtime_capabilities",
+            description = "查询书源 Rhino JS 引擎能力。无 url 时返回现代模式能力上限；传入 url 时按该已保存书源的 mainJs 标记返回实际启用能力。现代能力要求 mainJs 首行包含 // @legado-js: modern。",
+            inputSchema = ToolSchema(
+                properties = buildJsonObject {
+                    put("url", stringProp("可选的已保存书源 bookSourceUrl"))
+                },
+                required = emptyList(),
+            ),
+            toolAnnotations = localReadToolAnnotations,
+        ) { request ->
+            try {
+                val url = request.arguments.str("url")
+                val modern = if (url.isNullOrBlank()) {
+                    true
+                } else {
+                    val source = appDb.bookSourceDao.getBookSource(url)
+                        ?: return@addTool err("未找到书源，请检查书源地址")
+                    source.mainJs?.let(RhinoModernCompiler::isModern) == true
+                }
+                // Capability snapshots are Rhino objects and must be created inside an active,
+                // isolated evaluation scope. The MCP handler itself is not a Rhino invocation.
+                val report = withContext(Dispatchers.IO) {
+                    val context = currentCoroutineContext()
+                    val scope = RhinoScriptEngine.getRuntimeScope(buildScriptBindings { })
+                    RhinoScriptEngine.inScope(scope, context) {
+                        JsSourceEngine.normalizeJsResult(
+                            SourceCapabilities.snapshot(modernModeOverride = modern),
+                            context,
+                        )
+                    }
+                }.orEmpty()
+                ok(
+                    (if (url.isNullOrBlank()) "Rhino 现代模式能力上限（书源需显式启用 modern 标记）：\n" else "该书源实际能力：\n") +
+                        report
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                err(error.localizedMessage ?: error.toString())
+            }
+        }
+
+        server.addTool(
+            name = "call_js_source_function",
+            description = "加载已保存 JS 书源的 mainJs，并在其完整 SourceBridge 环境中调用一个顶层函数。args 数组按该函数声明的位置顺序传入（例如 search 函数传 ['书名',1]）；支持现代源的 async/await、模块及新增 java.* API。运行可能访问网络、Cookie 和书源隔离存储。",
+            inputSchema = ToolSchema(
+                properties = buildJsonObject {
+                    put("url", stringProp("已保存 JS 书源的 bookSourceUrl"))
+                    put("function", stringProp("要调用的顶层函数名，如 search、getBookInfo、getChapters 或 getContent"))
+                    putJsonObject("args") {
+                        put("type", "array")
+                        put("description", "按函数声明的位置顺序传入参数；最多 32 项，整个 JSON 不超过 64 KiB")
+                        putJsonObject("items") { }
+                    }
+                    putJsonObject("timeoutSec") {
+                        put("type", "integer")
+                        put("description", "超时秒数，默认 60，范围 5..110")
+                    }
+                },
+                required = listOf("url", "function"),
+            ),
+            toolAnnotations = openWorldWriteToolAnnotations,
+        ) { request ->
+            val url = request.arguments.str("url")
+                ?: return@addTool err("参数 url 不能为空")
+            val function = request.arguments.str("function")
+                ?: return@addTool err("参数 function 不能为空")
+            if (!isSafeJsIdentifier(function) || function in JS_RESERVED_WORDS) {
+                return@addTool err("参数 function 必须是有效的顶层 JavaScript 函数名")
+            }
+            val argsElement = request.arguments?.get("args")
+            if (argsElement != null && argsElement !is JsonArray) {
+                return@addTool err("参数 args 必须是 JSON 数组")
+            }
+            val args = argsElement as? JsonArray ?: JsonArray(emptyList())
+            if (args.size > 32) return@addTool err("args 最多包含 32 项")
+            if (args.toString().length > 64 * 1024) {
+                return@addTool err("args JSON 不能超过 64 KiB")
+            }
+            val source = appDb.bookSourceDao.getBookSource(url)
+                ?: return@addTool err("未找到书源，请检查书源地址")
+            if (source.mainJs.isNullOrBlank()) return@addTool err("该书源没有可执行的 mainJs")
+            val timeoutSec = (request.arguments.int("timeoutSec") ?: 60).coerceIn(5, 110)
+            if (!debugMutex.tryLock()) return@addTool err("调试通道占用中，请稍后重试")
+            try {
+                val collector = McpDebugCollector()
+                if (!Debug.startSimpleDebug(collector, source.getKey())) {
+                    return@addTool err("调试通道占用中，请稍后重试")
+                }
+                try {
+                    val startedAt = System.currentTimeMillis()
+                    val outcome: Result<String?>? = try {
+                        withTimeoutOrNull(timeoutSec * 1_000L) {
+                            Result.success(
+                                withContext(Dispatchers.IO) {
+                                    val context = currentCoroutineContext()
+                                    val values = args.map { value ->
+                                        GSON.fromJson(value.toString(), Any::class.java)
+                                    }
+                                    JsSourceEngine(source, context).callFunctionWithValues(function, values)
+                                }
+                            )
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        Result.failure(error)
+                    }
+                    val elapsedMs = System.currentTimeMillis() - startedAt
+                    val logSuffix = collector.snapshot().trimEnd().takeIf { it.isNotEmpty() }
+                        ?.let { "\n\n-- 日志 --\n$it" }
+                        .orEmpty()
+                    when {
+                        outcome == null -> err(
+                            McpFormat.truncate("-- 错误 --\n调用超时 ${timeoutSec}s，脚本已取消$logSuffix")
+                        )
+                        outcome.isFailure -> {
+                            val error = requireNotNull(outcome.exceptionOrNull())
+                            err(
+                                McpFormat.truncate(
+                                    "-- 错误 --\n${error.localizedMessage ?: error.toString()}$logSuffix"
+                                )
+                            )
+                        }
+                        else -> ok(
+                            McpFormat.truncate(
+                                "-- 结果 --\n${outcome.getOrNull() ?: "null"}" +
+                                    "\n\n耗时 ${elapsedMs}ms$logSuffix"
+                            )
+                        )
+                    }
+                } finally {
+                    Debug.cancelDebug(collector)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                err(error.localizedMessage ?: error.toString())
+            } finally {
+                debugMutex.unlock()
+            }
+        }
+    }
+
+    private fun isSafeJsIdentifier(name: String): Boolean =
+        name.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]*"))
+
+    private val JS_RESERVED_WORDS = setOf(
+        "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default",
+        "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for", "function",
+        "if", "implements", "import", "in", "instanceof", "interface", "let", "new", "null", "package",
+        "private", "protected", "public", "return", "static", "super", "switch", "this", "throw", "true",
+        "try", "typeof", "var", "void", "while", "with", "yield",
+    )
+
+    /** 章节正文的读写工具，以及「完全控制阅读 App」的能力目录与各层控制工具。 */
+    private fun registerChapterTools(server: Server) {
+        McpChapterTools.register(server)
+        McpRewriteTools.register(server)
+        McpExpandTools.register(server)
+        McpTextTransformTools.register(server)
+        McpSearchTools.register(server)
+        McpControlTools.register(server)
+        McpBookTools.register(server)
+        McpAppTools.register(server)
+        McpRulesTools.register(server)
+        McpConfigTools.register(server)
+        McpReadViewTools.register(server)
+    }
+
     private fun registerTools(server: Server) {
         server.addTool(
             name = "save_source",
@@ -254,12 +432,16 @@ object McpToolServer {
                 val format = request.arguments.str("format") ?: McpFormat.detectFormat(source)
                 when (format) {
                     "js" -> {
-                        val saved = BookSourceController.saveJsSource(source).dataOrThrow() as BookSource
+                        val saved = withContext(Dispatchers.IO) {
+                            BookSourceController.saveJsSource(source).dataOrThrow() as BookSource
+                        }
                         ok("已保存：${saved.bookSourceName}\nbookSourceUrl: ${saved.bookSourceUrl}")
                     }
 
                     "json" -> {
-                        val saved = McpSourceStore.saveDeclarative(source)
+                        val saved = withContext(Dispatchers.IO) {
+                            McpSourceStore.saveDeclarative(source)
+                        }
                         ok("已保存：${saved.bookSourceName}\nbookSourceUrl: ${saved.bookSourceUrl}")
                     }
 
