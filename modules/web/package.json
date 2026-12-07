@@ -39,7 +39,7 @@
   "devDependencies": {
     "@tsconfig/node20": "^20.1.10",
     "@types/node": "^25.9.6",
-    "@vitejs/plugin-vue": "^6.0.10",
+    "@vitejs/plugin-vue": "^6.1.1",
     "@vue/eslint-config-prettier": "^10.2.0",
     "@vue/eslint-config-typescript": "^14.9.0",
     "@vue/tsconfig": "^0.5.1",
