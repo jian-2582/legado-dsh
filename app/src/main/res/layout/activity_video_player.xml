@@ -74,6 +74,44 @@
                 android:textSize="14sp"
                 tools:ignore="RtlSymmetry" />
 
+            <TextView
+                android:id="@+id/tv_meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="2"
+                android:textColor="@color/tv_text_summary"
+                android:textSize="12sp"
+                android:visibility="gone"
+                tools:text="第 3 集 / 共 12 集  ·  更新至 第12集"
+                tools:visibility="visible" />
+
+            <com.google.android.flexbox.FlexboxLayout
+                android:id="@+id/flex_tags"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:visibility="gone"
+                app:alignContent="flex_start"
+                app:alignItems="center"
+                app:flexWrap="wrap"
+                app:justifyContent="flex_start"
+                tools:visibility="visible" />
+
+            <com.google.android.flexbox.FlexboxLayout
+                android:id="@+id/flex_extras"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:visibility="gone"
+                app:alignContent="flex_start"
+                app:alignItems="center"
+                app:flexWrap="wrap"
+                app:justifyContent="flex_start"
+                tools:visibility="visible" />
+
             <androidx.core.widget.NestedScrollView
                 android:id="@+id/scroll_view_r"
                 android:layout_width="match_parent"

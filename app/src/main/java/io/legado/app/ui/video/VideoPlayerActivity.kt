@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -12,6 +13,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.WindowManager
+import android.widget.TextView
 import android.view.textclassifier.TextClassifier
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -20,6 +22,7 @@ import androidx.activity.addCallback
 import androidx.activity.viewModels
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
@@ -28,6 +31,7 @@ import androidx.recyclerview.widget.LinearSmoothScroller
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.request.RequestOptions
+import com.google.android.flexbox.FlexboxLayout
 import com.shuyu.gsyvideoplayer.listener.GSYSampleCallBack
 import io.legado.app.R
 import io.legado.app.base.VMBaseActivity
@@ -42,6 +46,7 @@ import io.legado.app.help.GlideImageGetter
 import io.legado.app.help.TextViewTagHandler
 import io.legado.app.help.WebCacheManager
 import io.legado.app.help.book.removeType
+import io.legado.app.help.book.isVideo
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.gsyVideo.VideoPlayer
 import io.legado.app.help.webView.PooledWebView
@@ -53,7 +58,9 @@ import io.legado.app.help.webView.WebJsExtensions.Companion.nameSource
 import io.legado.app.help.webView.WebViewPool
 import io.legado.app.lib.dialogs.alert
 import io.legado.app.lib.theme.backgroundColor
+import io.legado.app.lib.theme.accentColor
 import io.legado.app.lib.theme.primaryTextColor
+import io.legado.app.lib.theme.secondaryTextColor
 import io.legado.app.model.VideoPlay
 import io.legado.app.service.VideoPlayService
 import io.legado.app.ui.about.AppLogDialog
@@ -92,6 +99,7 @@ import io.noties.markwon.image.glide.GlideImagesPlugin
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 class VideoPlayerActivity : VMBaseActivity<ActivityVideoPlayerBinding, VideoPlayerViewModel>(),
     SettingsDialog.CallBack,RssFavoritesDialog.Callback {
@@ -258,10 +266,146 @@ class VideoPlayerActivity : VMBaseActivity<ActivityVideoPlayerBinding, VideoPlay
         binding.run {
             showCover(book)
             tvName.text = book.name
-            book.getRealAuthor().takeIf { it.isNotEmpty() }?.let {
-                tvAuthor.text = it
-            } ?: tvAuthor.gone()
+            // 作者与书源名并列，省一行垂直空间
+            val authorLine = buildList {
+                book.getRealAuthor().takeIf { it.isNotBlank() }?.let(::add)
+                book.originName.takeIf { it.isNotBlank() }?.let(::add)
+            }.joinToString(" · ")
+            tvAuthor.text = authorLine
+            tvAuthor.gone(authorLine.isBlank())
+            bindVideoMeta(book)
             showBookIntro(book)
+        }
+    }
+
+    /**
+     * 视频信息区：集数进度 + 分类标签 + 书源自定义扩展。
+     *
+     * 书源侧可提供的信息：
+     *  - ruleBookInfo.kind          分类，多个用 , ， / 、 | · 分隔
+     *  - ruleBookInfo.lastChapter   更新至
+     *  - book.variable              {"videoMeta":{"地区":"日本","年份":"2024"}}
+     *                               或 {"videoMeta":{"meta":[{"label":"地区","value":"日本"}]}}
+     */
+    private fun bindVideoMeta(book: Book) {
+        val episodes = VideoPlay.episodes
+        val total = episodes?.size ?: 0
+        val parts = arrayListOf<String>()
+        if (total > 1) {
+            val current = (VideoPlay.chapterInVolumeIndex + 1).coerceIn(1, total)
+            parts.add(getString(R.string.video_episode_progress, current, total))
+        }
+        book.latestChapterTitle?.takeIf { it.isNotBlank() && total > 1 }?.let {
+            parts.add(getString(R.string.video_update_to, it))
+        }
+        binding.tvMeta.text = parts.joinToString("   ·   ")
+        binding.tvMeta.gone(parts.isEmpty())
+        bindChips(binding.flexTags, parseKindChips(book.kind), accent = true)
+        bindChips(binding.flexExtras, parseExtraMeta(book.variable), accent = false)
+    }
+
+    /**
+     * 分类/信息 chip 解析。书源只写 ruleBookInfo.kind 一个字段即可：
+     *   "剧情/悬疑"            -> 两个纯分类标签
+     *   "地区:日本,年份:2024"  -> 两个「键 值」标签
+     *   "地区:日本,剧情"        -> 混写也认
+     * 分隔符支持 , ， / 、 | · 和换行。
+     */
+    private fun parseKindChips(kind: String?): List<Pair<String, String?>> {
+        if (kind.isNullOrBlank()) return emptyList()
+        return kind.split(Regex("[,，/、|·\n]+"))
+            .asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it.length <= 40 }
+            .distinct()
+            .take(12)
+            .map { item ->
+                val sep = item.indexOfFirst { it == ':' || it == '：' }
+                // 键过长多半是 URL 或句子，不拆，整体当一个标签
+                if (sep in 1..6 && sep < item.length - 1) {
+                    item.substring(0, sep).trim() to item.substring(sep + 1).trim()
+                } else {
+                    item to null
+                }
+            }
+            .toList()
+    }
+
+    /**
+     * 书源自定义信息，容错解析，坏数据一律当作没有。
+     * 支持 {"videoMeta":{...}} / {"video":{...}} /
+     *      {"videoMeta":{"meta":[{"label","value"}]}} 三种写法。
+     */
+    private fun parseExtraMeta(variable: String?): List<Pair<String, String?>> {
+        if (variable.isNullOrBlank() || variable.length > 8192) return emptyList()
+        val out = arrayListOf<Pair<String, String?>>()
+        try {
+            val root = JSONObject(variable)
+            val meta = root.optJSONObject("videoMeta")
+                ?: root.optJSONObject("video")
+                ?: return emptyList()
+            meta.optJSONArray("meta")?.let { arr ->
+                for (i in 0 until minOf(arr.length(), 10)) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val label = item.optString("label").trim()
+                    val value = item.optString("value").trim()
+                    if (label.isNotEmpty() && value.isNotEmpty()) out.add(label to value)
+                }
+            }
+            if (out.isEmpty()) {
+                val keys = meta.keys()
+                while (keys.hasNext() && out.size < 10) {
+                    val key = keys.next()
+                    if (key == "meta") continue
+                    val raw = meta.opt(key)
+                    if (raw is String || raw is Number) {
+                        val value = raw.toString().trim()
+                        if (value.isNotEmpty()) out.add(key to value.take(30))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        return out
+    }
+
+    /** 小圆角标签，颜色跟随主题；accent 用于分类，灰阶用于扩展信息。 */
+    private fun bindChips(
+        container: FlexboxLayout,
+        items: List<Pair<String, String?>>,
+        accent: Boolean,
+    ) {
+        container.removeAllViews()
+        if (items.isEmpty()) {
+            container.gone()
+            return
+        }
+        container.visible()
+        val baseColor = if (accent) accentColor else secondaryTextColor
+        for ((label, value) in items) {
+            val chip = TextView(this).apply {
+                text = if (value.isNullOrBlank()) label else "$label $value"
+                textSize = 12f
+                setTextColor(baseColor)
+                includeFontPadding = false
+                setPadding(8.dpToPx(), 3.dpToPx(), 8.dpToPx(), 3.dpToPx())
+                background = GradientDrawable().apply {
+                    cornerRadius = 20f.dpToPx()
+                    setColor(ColorUtils.setAlphaComponent(baseColor, 0x1A))
+                    setStroke(maxOf(1, 1.dpToPx()), ColorUtils.setAlphaComponent(baseColor, 0x33))
+                }
+            }
+            container.addView(
+                chip,
+                FlexboxLayout.LayoutParams(
+                    FlexboxLayout.LayoutParams.WRAP_CONTENT,
+                    FlexboxLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    rightMargin = 6.dpToPx()
+                    bottomMargin = 6.dpToPx()
+                }
+            )
         }
     }
 
@@ -422,8 +566,14 @@ class VideoPlayerActivity : VMBaseActivity<ActivityVideoPlayerBinding, VideoPlay
 
     private fun showToc(toc: List<BookChapter>) {
         binding.ivChapter.setOnClickListener {
-            VideoPlay.book?.bookUrl?.let {
-                tocActivityResult.launch(it)
+            val book = VideoPlay.book ?: return@setOnClickListener
+            if (book.isVideo) {
+                // 视频源不需要目录，这个按钮直接进「相关」网格
+                startActivity<VideoRelatedActivity> {
+                    putExtra(VideoRelatedActivity.EXTRA_BOOK_URL, book.bookUrl)
+                }
+            } else {
+                tocActivityResult.launch(book.bookUrl)
             }
         }
         val recyclerView = binding.chapters
