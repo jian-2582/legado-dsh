@@ -1,0 +1,2435 @@
+--- a/AndroidManifest.xml
++++ b/AndroidManifest.xml
+@@ -3,6 +3,7 @@
+ 
+     <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
++    <uses-permission android:name="android.permission.REORDER_TASKS" />
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+@@ -61,19 +62,12 @@
+     <uses-permission android:name="android.permission.BLUETOOTH" tools:node="remove" />
+     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" tools:node="remove" />
+ 
+-    <!-- The rootfs contains plaintext credentials; exclude it from Android backup.
+-         TODO(targetSdk >= 31): also configure dataExtractionRules. -->
++    <!-- The reading host controls backup exclusions and network policy for the merged app. -->
+     <application
+-        android:allowBackup="false"
+-        android:label="${appLabel}"
+-        android:name="${applicationName}"
+-        android:icon="@mipmap/ic_launcher"
+-        android:roundIcon="@mipmap/ic_launcher_round"
+         android:extractNativeLibs="true"
+-        android:requestLegacyExternalStorage="true"
+-        android:networkSecurityConfig="@xml/network_security_config">
+-        <activity
+-            android:name=".MainActivity"
++        android:requestLegacyExternalStorage="true">
++        <activity
++            android:name="io.github.ccch1mneyyy.dsh_app.MainActivity"
+             android:exported="true"
+             android:launchMode="singleTop"
+             android:taskAffinity=""
+@@ -91,88 +85,17 @@
+               />
+             <!-- Links are handled exclusively by LinksPlugin. -->
+             <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
+-            <!-- No launcher intent-filter here: the launcher entries are the aliases below.
+-                 (MainActivity.getMetaData reads the meta-data above whichever alias opened it.) -->
++            <!-- The host reading app owns the launcher entries. -->
+         </activity>
+ 
+-        <!-- 桌面图标 (icons/LauncherIcons.kt): one launcher entry per icon, all opening MainActivity;
+-             exactly one is enabled. Each carries the long-press shortcuts (新对话, 语音输入;
+-             recent conversations are moved over by shortcuts/ShortcutsPlugin.rebind).
+-             LauncherMist is every install's entry; the others start disabled, and switching one
+-             off puts it back to that default rather than disabling it, which would close a task
+-             opened through it. LauncherMistAlt is 雾蓝 again once LauncherMist has been switched
+-             off. Keep names: a launcher's home-screen icon points at one of them. -->
+-        <activity-alias
+-            android:name=".LauncherMist"
+-            android:targetActivity=".MainActivity"
+-            android:enabled="true"
+-            android:exported="true"
+-            android:icon="@mipmap/ic_launcher"
+-            android:roundIcon="@mipmap/ic_launcher_round">
+-            <intent-filter>
+-                <action android:name="android.intent.action.MAIN" />
+-                <category android:name="android.intent.category.LAUNCHER" />
+-            </intent-filter>
+-            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+-        </activity-alias>
+-        <activity-alias
+-            android:name=".LauncherMistAlt"
+-            android:targetActivity=".MainActivity"
+-            android:enabled="false"
+-            android:exported="true"
+-            android:icon="@mipmap/ic_launcher"
+-            android:roundIcon="@mipmap/ic_launcher_round">
+-            <intent-filter>
+-                <action android:name="android.intent.action.MAIN" />
+-                <category android:name="android.intent.category.LAUNCHER" />
+-            </intent-filter>
+-            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+-        </activity-alias>
+-        <activity-alias
+-            android:name=".LauncherNight"
+-            android:targetActivity=".MainActivity"
+-            android:enabled="false"
+-            android:exported="true"
+-            android:icon="@mipmap/ic_launcher_night"
+-            android:roundIcon="@mipmap/ic_launcher_night_round">
+-            <intent-filter>
+-                <action android:name="android.intent.action.MAIN" />
+-                <category android:name="android.intent.category.LAUNCHER" />
+-            </intent-filter>
+-            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+-        </activity-alias>
+-        <activity-alias
+-            android:name=".LauncherFrost"
+-            android:targetActivity=".MainActivity"
+-            android:enabled="false"
+-            android:exported="true"
+-            android:icon="@mipmap/ic_launcher_frost"
+-            android:roundIcon="@mipmap/ic_launcher_frost_round">
+-            <intent-filter>
+-                <action android:name="android.intent.action.MAIN" />
+-                <category android:name="android.intent.category.LAUNCHER" />
+-            </intent-filter>
+-            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+-        </activity-alias>
+-        <activity-alias
+-            android:name=".LauncherInk"
+-            android:targetActivity=".MainActivity"
+-            android:enabled="false"
+-            android:exported="true"
+-            android:icon="@mipmap/ic_launcher_ink"
+-            android:roundIcon="@mipmap/ic_launcher_ink_round">
+-            <intent-filter>
+-                <action android:name="android.intent.action.MAIN" />
+-                <category android:name="android.intent.category.LAUNCHER" />
+-            </intent-filter>
+-            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+-        </activity-alias>
++        <!-- Reading supplies the enabled desktop entry. SharedShortcuts resolves it for recent
++             conversations and shares the package quota with reading's dynamic shortcuts. -->
+ 
+         <!-- 分享码: dshgo:// links and .dshgo files, handed to MainActivity's own task
+              (links/LinkTrampolineActivity.kt → links/LinksPlugin.kt). https App Links need an
+              assetlinks.json on the landing domain first (docs/design/share-codes.md §6). -->
+         <activity
+-            android:name=".links.LinkTrampolineActivity"
++            android:name="io.github.ccch1mneyyy.dsh_app.links.LinkTrampolineActivity"
+             android:exported="true"
+             android:excludeFromRecents="true"
+             android:noHistory="true"
+@@ -197,7 +120,7 @@
+         <!-- The share sheet's target: text, photos, files (a lone .dshgo goes on to the share-code
+              importer, the rest into a new conversation). share/ShareActivity.kt → SharePlugin.kt. -->
+         <activity
+-            android:name=".share.ShareActivity"
++            android:name="io.github.ccch1mneyyy.dsh_app.share.ShareActivity"
+             android:exported="true"
+             android:excludeFromRecents="true"
+             android:noHistory="true"
+@@ -218,7 +141,7 @@
+         <!-- Launcher shortcuts and the Quick Settings tile land here (shortcuts/EntryActivity.kt).
+              Not exported: launchers start shortcuts as this app, the tile's PendingIntent is ours. -->
+         <activity
+-            android:name=".shortcuts.EntryActivity"
++            android:name="io.github.ccch1mneyyy.dsh_app.shortcuts.EntryActivity"
+             android:exported="false"
+             android:excludeFromRecents="true"
+             android:noHistory="true"
+@@ -226,13 +149,13 @@
+             android:theme="@android:style/Theme.NoDisplay" />
+ 
+         <activity
+-            android:name=".companion.CompanionAssistantUnlockActivity"
++            android:name="io.github.ccch1mneyyy.dsh_app.companion.CompanionAssistantUnlockActivity"
+             android:exported="false"
+             android:excludeFromRecents="true"
+             android:theme="@android:style/Theme.Material.NoActionBar" />
+ 
+         <service
+-            android:name=".companion.CompanionAssistantService"
++            android:name="io.github.ccch1mneyyy.dsh_app.companion.CompanionAssistantService"
+             android:exported="true"
+             android:label="@string/companion_assistant_label"
+             android:permission="android.permission.BIND_VOICE_INTERACTION">
+@@ -242,11 +165,11 @@
+             <meta-data android:name="android.voice_interaction" android:resource="@xml/companion_assistant" />
+         </service>
+         <service
+-            android:name=".companion.CompanionAssistantSessionService"
++            android:name="io.github.ccch1mneyyy.dsh_app.companion.CompanionAssistantSessionService"
+             android:exported="true"
+             android:permission="android.permission.BIND_VOICE_INTERACTION" />
+         <service
+-            android:name=".companion.CompanionAssistantRecognitionService"
++            android:name="io.github.ccch1mneyyy.dsh_app.companion.CompanionAssistantRecognitionService"
+             android:exported="true"
+             android:permission="android.permission.RECORD_AUDIO">
+             <intent-filter>
+@@ -257,7 +180,7 @@
+ 
+         <!-- The privileged gate starts only this inert receiver. Ordinary apps cannot launch it. -->
+         <activity
+-            android:name=".phone.background.BackgroundProbeActivity"
++            android:name="io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundProbeActivity"
+             android:exported="true"
+             android:permission="android.permission.INJECT_EVENTS"
+             android:process=":input_probe"
+@@ -269,7 +192,7 @@
+ 
+         <!-- Local self-check only: App UID starts this fixed inert target on its leased display. -->
+         <activity
+-            android:name=".phone.selfcheck.PhoneSelfCheckTargetActivity"
++            android:name="io.github.ccch1mneyyy.dsh_app.phone.selfcheck.PhoneSelfCheckTargetActivity"
+             android:exported="false"
+             android:launchMode="standard"
+             android:taskAffinity="${applicationId}.phone.selfcheck"
+@@ -277,7 +200,7 @@
+             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+ 
+         <!-- The explicit companion switch enables this component. No separate process or FGS. -->
+-        <service android:name=".companion.NoticeListener"
++        <service android:name="io.github.ccch1mneyyy.dsh_app.companion.NoticeListener"
+             android:enabled="false"
+             android:exported="false"
+             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+@@ -288,20 +211,20 @@
+         <!-- Quick Settings tile 「新对话」 (tile/NewChatTileService.kt). -->
+         <!-- Same cached Flutter engine; explicit default-off companion residency. -->
+         <service
+-            android:name=".companion.CompanionAlwaysOnService"
++            android:name="io.github.ccch1mneyyy.dsh_app.companion.CompanionAlwaysOnService"
+             android:exported="false"
+             android:stopWithTask="false"
+             android:foregroundServiceType="specialUse">
+             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                 android:value="User-enabled companion conversation and inline replies" />
+         </service>
+-        <receiver android:name=".phone.CompanionScreenPauseReceiver" android:exported="false" />
+-        <activity android:name=".phone.CompanionScreenProjectionActivity" android:exported="false"
++        <receiver android:name="io.github.ccch1mneyyy.dsh_app.phone.CompanionScreenPauseReceiver" android:exported="false" />
++        <activity android:name="io.github.ccch1mneyyy.dsh_app.phone.CompanionScreenProjectionActivity" android:exported="false"
+             android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+-        <service android:name=".phone.CompanionScreenProjectionService" android:exported="false"
++        <service android:name="io.github.ccch1mneyyy.dsh_app.phone.CompanionScreenProjectionService" android:exported="false"
+             android:foregroundServiceType="mediaProjection" />
+         <service
+-            android:name=".tile.NewChatTileService"
++            android:name="io.github.ccch1mneyyy.dsh_app.tile.NewChatTileService"
+             android:exported="true"
+             android:icon="@drawable/ic_tile_new_chat"
+             android:label="@string/tile_new_chat"
+@@ -314,7 +237,7 @@
+ 
+         <!-- Keeps the local DSH process alive while the app is in the background. -->
+         <service
+-            android:name=".runtime.DshService"
++            android:name="io.github.ccch1mneyyy.dsh_app.runtime.DshService"
+             android:exported="false"
+             android:foregroundServiceType="specialUse|location">
+             <property
+@@ -324,7 +247,7 @@
+ 
+         <!-- Helps keep the active remote connection running in the background. -->
+         <service
+-            android:name=".remote.RemoteBackgroundService"
++            android:name="io.github.ccch1mneyyy.dsh_app.remote.RemoteBackgroundService"
+             android:exported="false"
+             android:foregroundServiceType="specialUse|location">
+             <property
+@@ -334,7 +257,7 @@
+ 
+         <!-- Keeps the floating pet's process up when only remote hosts are used (pet/PetOverlayService.kt). -->
+         <service
+-            android:name=".pet.PetOverlayService"
++            android:name="io.github.ccch1mneyyy.dsh_app.pet.PetOverlayService"
+             android:exported="false"
+             android:foregroundServiceType="specialUse">
+             <property
+@@ -344,13 +267,13 @@
+ 
+         <!-- Keeps an active voice call running in the background (speech/VoiceCallService.kt). -->
+         <service
+-            android:name=".speech.VoiceCallService"
++            android:name="io.github.ccch1mneyyy.dsh_app.speech.VoiceCallService"
+             android:exported="false"
+             android:foregroundServiceType="microphone" />
+ 
+         <!-- 手机操控: reads and drives the main screen, owns the status bar / confirm overlay (phone/a11y). -->
+         <service
+-            android:name=".phone.a11y.PhoneA11yService"
++            android:name="io.github.ccch1mneyyy.dsh_app.phone.a11y.PhoneA11yService"
+             android:label="@string/phone_a11y_label"
+             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+             android:exported="true">
+@@ -373,7 +296,7 @@
+ 
+         <!-- 不打扰模式: self-ADB wireless-debugging pairing code, typed in the notification. -->
+         <receiver
+-            android:name=".phone.background.AdbPairingNotification$Receiver"
++            android:name="io.github.ccch1mneyyy.dsh_app.phone.background.AdbPairingNotification$Receiver"
+             android:exported="false">
+             <intent-filter>
+                 <action android:name="io.github.ccch1mneyyy.dsh_app.PHONE_ADB_PAIR_CODE" />
+@@ -382,7 +305,7 @@
+ 
+         <!-- 伙伴小屋 on the home screen (companion/CompanionWidget.kt). -->
+         <receiver
+-            android:name=".companion.CompanionWidgetProvider"
++            android:name="io.github.ccch1mneyyy.dsh_app.companion.CompanionWidgetProvider"
+             android:exported="false"
+             android:label="@string/companion_widget_label">
+             <intent-filter>
+@@ -393,15 +316,15 @@
+                 android:resource="@xml/companion_widget_info" />
+         </receiver>
+ 
+-        <receiver android:name=".notify.NotifyActionReceiver" android:exported="false" />
++        <receiver android:name="io.github.ccch1mneyyy.dsh_app.notify.NotifyActionReceiver" android:exported="false" />
+         <!-- Only this private native process opens Android SQLite for the existing
+              companion database. The Flutter process keeps its bundled SQLite. -->
+-        <receiver android:name=".companion.CompanionReminderReceiver"
++        <receiver android:name="io.github.ccch1mneyyy.dsh_app.companion.CompanionReminderReceiver"
+             android:exported="false" android:process=":companion_reminder" />
+-        <service android:name=".companion.CompanionReminderJob"
++        <service android:name="io.github.ccch1mneyyy.dsh_app.companion.CompanionReminderJob"
+             android:permission="android.permission.BIND_JOB_SERVICE"
+             android:exported="true" android:process=":companion_reminder" />
+-        <receiver android:name=".companion.CompanionReminderJob$Receiver"
++        <receiver android:name="io.github.ccch1mneyyy.dsh_app.companion.CompanionReminderJob$Receiver"
+             android:exported="false" android:process=":companion_reminder">
+             <intent-filter>
+                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+@@ -411,24 +334,24 @@
+                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+             </intent-filter>
+         </receiver>
+-        <receiver android:name=".phone.a11y.A11yKeeper$Receiver" android:exported="false">
++        <receiver android:name="io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yKeeper$Receiver" android:exported="false">
+             <intent-filter>
+                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+             </intent-filter>
+         </receiver>
+ 
+         <!-- Explicit per-channel keep only; no periodic job or foreground service. -->
+-        <receiver android:name=".phone.background.PrivilegedKeepJob$Receiver" android:exported="false">
++        <receiver android:name="io.github.ccch1mneyyy.dsh_app.phone.background.PrivilegedKeepJob$Receiver" android:exported="false">
+             <intent-filter>
+                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+             </intent-filter>
+         </receiver>
+-        <service android:name=".phone.background.PrivilegedKeepJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
++        <service android:name="io.github.ccch1mneyyy.dsh_app.phone.background.PrivilegedKeepJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
+ 
+         <!-- Chat artifacts: hands one file at a time to the app that opens it (files/FilesPlugin.kt). -->
+         <provider
+-            android:name="androidx.core.content.FileProvider"
++            android:name="io.github.ccch1mneyyy.dsh_app.DshFileProvider"
+             android:authorities="${applicationId}.files"
+             android:exported="false"
+             android:grantUriPermissions="true">
+--- /dev/null
++++ b/assets/legado/reading-client.mjs
+@@ -0,0 +1,67 @@
++import { readFile, watchFile, unwatchFile } from 'node:fs';
++import { promisify } from 'node:util';
++
++const read = promisify(readFile);
++const endpointPath = '/opt/dsh-app/legado/reading.endpoint.json';
++
++export const name = 'legado-reading';
++export const inject = ['tools'];
++
++// Keep the upstream MCP client intact. Each endpoint generation owns one child plugin,
++// disposed before the next takes the same mcp__legado__ namespace. Atomic native writes
++// are observed by pathname polling: inotify is not reliable across every PRoot build.
++export async function connectReading(ctx, mcp, config, file = endpointPath) {
++  let stopped = false;
++  let child;
++  let signature;
++  let pending = Promise.resolve();
++
++  async function replace() {
++    if (stopped) return;
++    const endpoint = JSON.parse(await read(file, 'utf8'));
++    const { port, token } = endpoint;
++    if (!Number.isInteger(port) || port < 1024 || port > 65530 ||
++        token !== null && (typeof token !== 'string' || !token.trim() || /[^\x20-\x7e]/.test(token))) {
++      throw new Error('Invalid reading endpoint');
++    }
++    const next = JSON.stringify([port, token]);
++    if (stopped || signature === next) return;
++    await child?.dispose();
++    child = undefined;
++    signature = undefined;
++    if (stopped) return;
++    child = ctx.plugin(mcp, {
++      ...config,
++      serverName: 'legado',
++      transport: 'streamable-http',
++      url: `http://127.0.0.1:${port}/mcp`,
++      headers: token === null ? {} : { 'X-Legado-Token': token },
++    });
++    await child;
++    signature = next;
++  }
++
++  const refresh = () => {
++    pending = pending.then(replace).catch(() => {
++      // Never log a credential, endpoint file contents or a transport response.
++      if (!stopped) ctx.logger.warn('Reading MCP endpoint refresh failed');
++    });
++    return pending;
++  };
++  const changed = () => { void refresh(); };
++  ctx.effect(() => {
++    watchFile(file, { interval: 1000, persistent: false }, changed);
++    return async () => {
++      stopped = true;
++      unwatchFile(file, changed);
++      await pending;
++      await child?.dispose();
++    };
++  }, 'legado-reading.endpoint');
++  await refresh();
++}
++
++export async function apply(ctx, config) {
++  const mcp = await import('/opt/dsh/node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js');
++  await connectReading(ctx, mcp, config);
++}
+--- /dev/null
++++ b/java/io/github/ccch1mneyyy/dsh_app/DshEngineFactory.kt
+@@ -0,0 +1,10 @@
++package io.github.ccch1mneyyy.dsh_app
++
++import android.content.Context
++import io.flutter.embedding.engine.FlutterEngine
++
++/** Shared lazy engine entry point used by the reader host. */
++object DshEngineFactory {
++    const val ENGINE_ID = DshFlutterEngine.ENGINE_ID
++    fun obtain(context: Context): FlutterEngine = DshFlutterEngine.getOrCreate(context)
++}
+--- /dev/null
++++ b/java/io/github/ccch1mneyyy/dsh_app/DshFileProvider.kt
+@@ -0,0 +1,13 @@
++package io.github.ccch1mneyyy.dsh_app
++
++import androidx.core.content.FileProvider
++
++/**
++ * DSH 专用的 FileProvider 子类。
++ *
++ * Legado 宿主自己也声明了 androidx.core.content.FileProvider，两个同名 provider
++ * 在 Manifest 合并时会因 authorities / meta-data 不同直接报错。换成不同的类名
++ * 即可让两者并存：authority 仍是 ${dshAppId}.files，分享路径仍是 dsh_file_paths，
++ * 上游 DSH 的代码无需改动。
++ */
++class DshFileProvider : FileProvider()
+--- a/java/io/github/ccch1mneyyy/dsh_app/companion/CompanionAssistant.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/companion/CompanionAssistant.kt
+@@ -8,6 +8,7 @@
+ import android.content.Context
+ import android.content.Intent
+ import android.content.pm.PackageManager
++import androidx.annotation.RequiresApi
+ import android.os.Build
+ import android.os.Bundle
+ import android.os.Handler
+@@ -133,6 +134,7 @@
+         }
+     }
+ 
++    @RequiresApi(Build.VERSION_CODES.Q)
+     override fun onHandleAssist(state: AssistState) {
+         if (!awaitingPage || !state.isFocused) return
+         val structure = state.assistStructure
+--- a/java/io/github/ccch1mneyyy/dsh_app/diagnostics/SystemImeEvidence.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/diagnostics/SystemImeEvidence.kt
+@@ -17,7 +17,8 @@
+ }
+ 
+ object SystemImeEvidence {
+-    const val APP_PACKAGE = BuildConfig.APPLICATION_ID
++    // Shared build identity also applies in the privileged helper process.
++    const val APP_PACKAGE = BuildConfig.HOST_APPLICATION_ID
+     const val WINDOW_MS = 120_000L
+     const val MAX_EVENTS = 64
+     const val MAX_BYTES = 128 * 1024
+--- a/java/io/github/ccch1mneyyy/dsh_app/files/FilesPlugin.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/files/FilesPlugin.kt
+@@ -10,6 +10,7 @@
+ import android.content.pm.PackageManager
+ import android.media.MediaScannerConnection
+ import android.net.Uri
++import androidx.annotation.RequiresApi
+ import android.os.Build
+ import android.os.Environment
+ import android.os.Handler
+@@ -243,6 +244,7 @@
+         return "${Environment.DIRECTORY_DOWNLOADS}/$SUBDIR/${target.name}"
+     }
+ 
++    @RequiresApi(Build.VERSION_CODES.Q)
+     private fun saveToMediaStore(file: File, name: String, mime: String): String {
+         val resolver = context.contentResolver
+         val values = ContentValues().apply {
+--- a/java/io/github/ccch1mneyyy/dsh_app/i18n/AppStrings.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/i18n/AppStrings.kt
+@@ -18,8 +18,11 @@
+  */
+ object AppStrings {
+     /** The app's name as the phone shows it (`android:label` in AndroidManifest.xml), in every
+-     *  language: notification titles and their fallbacks. */
+-    const val APP_NAME = "DSH Go"
++     *  language: notification titles and their fallbacks.
++     *
++     *  内嵌版：宿主只有一个身份，通知里不能再冒出第二个产品名。
++     *  与 app 的 `app_name`（中文「阅读」）保持一致；若宿主改名，这里同步改一处即可。 */
++    const val APP_NAME = "阅读"
+ 
+     private const val PREFS = "FlutterSharedPreferences"
+     private const val KEY = "flutter.app_language"
+--- a/java/io/github/ccch1mneyyy/dsh_app/icons/LauncherIconPlugin.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/icons/LauncherIconPlugin.kt
+@@ -1,289 +1,93 @@
+ package io.github.ccch1mneyyy.dsh_app.icons
+ 
+-import android.app.Activity
+-import android.app.ActivityManager
+-import android.app.Application
+-import android.app.KeyguardManager
+ import android.content.ComponentName
+ import android.content.Context
+-import android.content.pm.PackageManager
+ import android.graphics.Path
+ import android.graphics.PathMeasure
+ import android.graphics.drawable.AdaptiveIconDrawable
+ import android.graphics.drawable.ColorDrawable
+-import android.os.Bundle
+ import android.os.Handler
+ import android.os.Looper
+-import android.os.PowerManager
+ import io.flutter.embedding.engine.plugins.FlutterPlugin
+ import io.flutter.plugin.common.MethodCall
+ import io.flutter.plugin.common.MethodChannel
+ import io.github.ccch1mneyyy.dsh_app.MainActivity
+ import io.github.ccch1mneyyy.dsh_app.launch.LaunchThemeSync
++import io.github.ccch1mneyyy.dsh_app.shortcuts.SharedShortcuts
+ import io.github.ccch1mneyyy.dsh_app.shortcuts.ShortcutsPlugin
+ 
+-/**
+- * 桌面图标: MethodChannel `dsh/launcher_icon`. The rules are [LauncherIcons]'s.
+- *
+- * - `state` → `{current: mist | night | frost | ink, mask: [x0, y0, x1, y1, …]?}`: the icon on the
+- *   launcher, and the system's adaptive-icon mask as a closed outline in 0…1 (null if unknown) so
+- *   the picker cuts its previews like the launcher does.
+- * - `set {id}` → `{current}`: switches the launcher entry (DONT_KILL_APP; new one first), moving
+- *   the recent-conversation shortcuts over before the old entry goes off.
+- *
+- * When the original entry has to wait (a task of ours was opened through it), it is switched off
+- * as soon as the app is in the background with nothing of another app on top — or at the next
+- * start, if the process ends first. The foreground screen and external pickers are left alone.
+- * Old entries also wait if recent-shortcut migration fails; later lifecycle events try again.
+- */
++/** DSH's picker uses the reading host's launcher transaction and actual component state. */
+ class LauncherIconPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
++    interface Host : SharedShortcuts.Host {
++        fun launcherIconId(): String
++        fun launcherIconResource(): Int
++        fun launcherComponents(): List<ComponentName>
++        fun setLauncherIcon(id: String): Boolean
++    }
+ 
+     private lateinit var context: Context
+     private lateinit var methods: MethodChannel
+     private val main = Handler(Looper.getMainLooper())
+-    private var callbacks: Application.ActivityLifecycleCallbacks? = null
+     private var probe: LauncherIconProbe? = null
+-
+-    /** Activities of ours that are started (visible); the app is in the background when none. */
+-    private val started = HashSet<Activity>()
+-
+-    @Volatile private var visible = false
+-    @Volatile private var resumedTask: Int? = null
+-    @Volatile private var lifecycleReady = false
+-
+-    private val settleInBackground = Runnable {
+-        ShortcutsPlugin.worker.execute { settle(context, background = true) }
+-    }
+ 
+     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+         context = binding.applicationContext
+         methods = MethodChannel(binding.binaryMessenger, CHANNEL).also { it.setMethodCallHandler(this) }
+-        val app = context as? Application
+-        if (app != null) {
+-            val watcher = Watcher()
+-            app.registerActivityLifecycleCallbacks(watcher)
+-            callbacks = watcher
+-        }
+         probe = LauncherIconProbe.register(context, this)
+-        // Repair a switch left waiting by a process that ended. lifecycleReady protects the
+-        // first activity while it starts; if Home already ran, do not wait for another Stop.
+-        ShortcutsPlugin.worker.execute { settle(context, background = true) }
+     }
+ 
+     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+         methods.setMethodCallHandler(null)
+-        callbacks?.let { (context as? Application)?.unregisterActivityLifecycleCallbacks(it) }
+-        callbacks = null
+         probe?.unregister()
+         probe = null
+-        main.removeCallbacks(settleInBackground)
+-        started.clear()
+-        resumedTask = null
+-        visible = false
+-        lifecycleReady = false
+     }
+ 
+     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+-        when (call.method) {
+-            "state" -> ShortcutsPlugin.worker.execute {
+-                val state = try {
+-                    mapOf("current" to current(context), "mask" to maskOutline())
+-                } catch (_: Exception) {
+-                    null
++        if (call.method != "state" && call.method != "set") {
++            result.notImplemented()
++            return
++        }
++        val id = (call.arguments as? Map<*, *>)?.get("id") as? String
++        if (call.method == "set" && id !in LauncherIcons.variants) {
++            result.error("unknown", null, null)
++            return
++        }
++        ShortcutsPlugin.worker.execute {
++            try {
++                val host = host(context)
++                if (call.method == "set") check(host.setLauncherIcon(requireNotNull(id)))
++                val current = host.launcherIconId()
++                if (call.method == "set") check(current == id)
++                val state = mapOf(
++                    "current" to current.takeIf { it in LauncherIcons.variants },
++                    "hostIcon" to (current !in LauncherIcons.variants),
++                    "mask" to maskOutline(),
++                )
++                main.post {
++                    MainActivity.current?.get()?.let(LaunchThemeSync::sync)
++                    result.success(state)
+                 }
+-                main.post {
+-                    if (state != null) result.success(state) else result.error("failed", null, null)
+-                }
+-            }
+-            "set" -> {
+-                val id = call.argument<String>("id")
+-                if (id == null || id !in LauncherIcons.variants) {
+-                    result.error("unknown", null, null)
+-                    return
+-                }
+-                ShortcutsPlugin.worker.execute {
+-                    val now = try {
+-                        val icon = switchTo(context, id)
+-                        // Home can race the worker: onStopped may have run before `waiting`
+-                        // became true, so every completed switch also checks the background.
+-                        settle(context, background = true)
+-                        icon
+-                    } catch (_: Exception) {
+-                        null
+-                    }
+-                    main.post {
+-                        // The next launches' splash shows the new icon (Android 13+).
+-                        MainActivity.current?.get()?.let { LaunchThemeSync.sync(it) }
+-                        if (now != null) result.success(mapOf("current" to now)) else result.error("failed", null, null)
+-                    }
+-                }
+-            }
+-            else -> result.notImplemented()
+-        }
+-    }
+-
+-    private inner class Watcher : Application.ActivityLifecycleCallbacks {
+-        override fun onActivityStarted(activity: Activity) {
+-            started += activity
+-            visible = true
+-            lifecycleReady = true
+-            main.removeCallbacks(settleInBackground)
+-        }
+-
+-        override fun onActivityStopped(activity: Activity) {
+-            started.remove(activity)
+-            visible = started.isNotEmpty()
+-            if (!visible && !activity.isChangingConfigurations && waiting) {
+-                // Finish pending switches when Home appears. The worker checks visibility/task tops
+-                // again, so another activity starting first still protects its task.
+-                main.post(settleInBackground)
++            } catch (_: Exception) {
++                main.post { result.error("failed", null, null) }
+             }
+         }
+-
+-        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+-        override fun onActivityResumed(activity: Activity) {
+-            resumedTask = if (activity is MainActivity) activity.taskId else null
+-            if (waiting) ShortcutsPlugin.worker.execute { settle(context, background = false) }
+-        }
+-        override fun onActivityPaused(activity: Activity) {
+-            if (resumedTask == activity.taskId) resumedTask = null
+-        }
+-        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+-        override fun onActivityDestroyed(activity: Activity) {
+-            started.remove(activity)
+-            visible = started.isNotEmpty()
+-            if (!visible && !activity.isChangingConfigurations && waiting) main.post(settleInBackground)
+-        }
+-    }
+-
+-    /**
+-     * Brings the entries in line with the saved choice: finishes a waiting switch-off, and repairs
+-     * an interrupted switch or component-state rollback after reboot. [background]: may close our task
+-     * (it is out of sight), if nothing of another app sits on top of it.
+-     */
+-    private fun settle(context: Context, background: Boolean) {
+-        try {
+-            val stateOf = stateReader(context)
+-            val inUse = originalInUse(context, background)
+-            applyPlan(context, LauncherIcons.settlePlan(stateOf, chosen(context), inUse))
+-        } catch (_: Exception) {
+-        }
+-    }
+-
+-    private fun originalInUse(context: Context, background: Boolean): Boolean {
+-        val tasks = tasks(context) ?: return true
+-        val power = context.getSystemService(PowerManager::class.java)
+-        val keyguard = context.getSystemService(KeyguardManager::class.java)
+-        return LauncherIcons.keepOriginal(
+-            tasks,
+-            ownPackage = context.packageName,
+-            appVisible = !background || !lifecycleReady || visible || MainActivity.inForeground,
+-            resumedTask = resumedTask,
+-            interactive = power?.isInteractive == true,
+-            locked = keyguard?.isKeyguardLocked != false,
+-        )
+     }
+ 
+     companion object {
+         const val CHANNEL = "dsh/launcher_icon"
+-        private const val PREFS = "launcher_icon"
+-        private const val KEY_CHOSEN = "chosen"
+-
+-        /** Points on the mask outline sent to Dart. */
+         private const val MASK_POINTS = 240
+-
+-        /** AdaptiveIconDrawable's mask space (config_icon_mask is drawn in 100 × 100). */
+         private const val MASK_SIZE = 100f
+ 
+-        /** Old entries wait for safe removal or successful recent-shortcut migration. */
+-        @Volatile private var waiting = false
++        internal fun host(context: Context): Host = context.applicationContext as Host
++        fun current(context: Context): String = host(context).launcherIconId()
++        internal fun iconResource(context: Context): Int = host(context).launcherIconResource()
++        fun entry(context: Context): ComponentName? = SharedShortcuts.entry(context)
+ 
+-        private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+-
+-        private fun chosen(context: Context): String? = prefs(context).getString(KEY_CHOSEN, null)
+-
+-        private fun stateReader(context: Context): (String) -> Int {
+-            val pm = context.packageManager
+-            return { cls -> pm.getComponentEnabledSetting(ComponentName(context.packageName, cls)) }
+-        }
+-
+-        private fun component(context: Context, alias: LauncherIcons.Alias) =
+-            ComponentName(context.packageName, alias.className)
+-
+-        fun current(context: Context): String = LauncherIcons.current(stateReader(context), chosen(context))
+-
+-        /** The launcher alias that is the entry now (what the recent shortcuts belong to). */
+-        fun entry(context: Context): ComponentName? = try {
+-            val stateOf = stateReader(context)
+-            val alias = LauncherIcons.aliasFor(LauncherIcons.current(stateOf, chosen(context)), stateOf)
+-            if (LauncherIcons.isOn(alias, stateOf(alias.className))) component(context, alias) else null
+-        } catch (_: Exception) {
+-            null
+-        }
+-
+-        /** On [ShortcutsPlugin.worker]. Returns the icon now on the launcher. */
+-        private fun switchTo(context: Context, id: String): String {
+-            val preferences = prefs(context)
+-            val previous = preferences.getString(KEY_CHOSEN, null)
+-            if (!preferences.edit().putString(KEY_CHOSEN, id).commit()) {
+-                // commit changes memory even when the disk write fails.
+-                preferences.edit().putString(KEY_CHOSEN, previous).apply()
+-                throw IllegalStateException("could not save launcher icon")
+-            }
+-            val stateOf = stateReader(context)
+-            applyPlan(context, LauncherIcons.plan(id, stateOf, originalInUse(context)))
+-            return LauncherIcons.current(stateOf, id)
+-        }
+-
+-        private fun applyPlan(context: Context, plan: LauncherIcons.Plan) {
+-            waiting = plan.deferred
+-            if (plan.isEmpty) return
+-            val pm = context.packageManager
+-            for (step in plan.enable) set(pm, context, step)
+-            // Before the old entry goes off: the system would delete them with it.
+-            if (!ShortcutsPlugin.rebind(context, component(context, plan.target))) {
+-                waiting = true
+-                return
+-            }
+-            for (step in plan.disable) set(pm, context, step)
+-        }
+-
+-        private fun set(pm: PackageManager, context: Context, step: LauncherIcons.Step) {
+-            pm.setComponentEnabledSetting(
+-                ComponentName(context.packageName, step.className),
+-                step.state,
+-                PackageManager.DONT_KILL_APP,
+-            )
+-        }
+-
+-        /** A task of ours was opened through the original entry (switching it off would close it). */
+-        private fun originalInUse(context: Context): Boolean =
+-            tasks(context)?.let(LauncherIcons::originalInUse) ?: true
+-
+-        private fun tasks(context: Context): List<LauncherIcons.Task>? = try {
+-            context.getSystemService(ActivityManager::class.java)?.appTasks?.map { task ->
+-                val info = task.taskInfo
+-                @Suppress("DEPRECATION") // RecentTaskInfo.taskId was added only in API 29; minSdk is 26.
+-                val id = info.id
+-                LauncherIcons.Task(
+-                    listOf(info.baseIntent.component?.className, info.origActivity?.className),
+-                    info.numActivities,
+-                    id,
+-                    info.topActivity?.packageName,
+-                )
+-            }
+-        } catch (_: Exception) {
+-            null
+-        }
+-
+-        /** The system's icon mask as a closed outline, x and y in 0…1. */
+         private fun maskOutline(): List<Double>? = try {
+             val mask: Path = AdaptiveIconDrawable(ColorDrawable(0), ColorDrawable(0)).iconMask
+             val measure = PathMeasure(mask, true)
+             val length = measure.length
+-            if (length <= 0f) {
+-                null
+-            } else {
++            if (length <= 0f) null else {
+                 val pos = FloatArray(2)
+                 val points = ArrayList<Double>(MASK_POINTS * 2)
+                 for (i in 0 until MASK_POINTS) {
+--- a/java/io/github/ccch1mneyyy/dsh_app/icons/LauncherIconProbe.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/icons/LauncherIconProbe.kt
+@@ -94,10 +94,16 @@
+         val activity = MainActivity.current?.get()
+         val states = JSONObject()
+         val enabled = JSONArray()
+-        for (alias in LauncherIcons.aliases) {
+-            val value = context.packageManager.getComponentEnabledSetting(ComponentName(context.packageName, alias.className))
+-            states.put(alias.toString(), value)
+-            if (LauncherIcons.isOn(alias, value)) enabled.put(alias.toString())
++        @Suppress("DEPRECATION")
++        val resolved = context.packageManager.queryIntentActivities(
++            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName), 0
++        ).map { ComponentName(it.activityInfo.packageName, it.activityInfo.name) }.toSet()
++        for (component in LauncherIconPlugin.host(context).launcherComponents()) {
++            val pm = context.packageManager
++            val value = pm.getComponentEnabledSetting(component)
++            val name = component.className.substringAfterLast('.')
++            states.put(name, value)
++            if (component in resolved) enabled.put(name)
+         }
+         val tasks = JSONArray()
+         context.getSystemService(ActivityManager::class.java)?.appTasks?.forEach { task ->
+--- a/java/io/github/ccch1mneyyy/dsh_app/icons/LauncherIcons.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/icons/LauncherIcons.kt
+@@ -1,159 +1,11 @@
+ package io.github.ccch1mneyyy.dsh_app.icons
+ 
+-/**
+- * 桌面图标: which `<activity-alias>` (AndroidManifest.xml) is the launcher entry, and how to move
+- * between them. Pure, unit-tested on the JVM; [LauncherIconPlugin] reads and writes the states.
+- *
+- * Every alias points at MainActivity and carries only MAIN / LAUNCHER (plus the static shortcuts);
+- * one is enabled after any deferred switch-off. Two rules keep the app on screen while it switches:
+- *
+- * - A component the system sees as explicitly DISABLED takes every task opened through it down
+- *   with it (ActivityManagerService.cleanupDisabledPackageComponentsLocked → RecentTasks); one put
+- *   back to DEFAULT does not. So every alias but [ORIGINAL] is `enabled="false"` in the manifest,
+- *   and switching off one of those means DEFAULT, never DISABLED.
+- * - [ORIGINAL] (enabled in the manifest: fresh installs need an entry) can only be switched off
+- *   with DISABLED. That waits while its task is visible or has another app on top ([Plan.deferred]);
+- *   going Home settles it immediately. It happens once: going back to 雾蓝 later uses its twin,
+- *   [MIST_ALT]. No activity is recreated to switch an icon.
+- *
+- * New entry first, old ones after, so the app never has none.
+- */
++/** DSH icon identifiers on the Flutter channel; the reading host owns launcher components. */
+ internal object LauncherIcons {
+-    /** PackageManager.COMPONENT_ENABLED_STATE_*. */
+-    const val STATE_DEFAULT = 0
+-    const val STATE_ENABLED = 1
+-    const val STATE_DISABLED = 2
+-
+     const val MIST = "mist"
+     const val NIGHT = "night"
+     const val FROST = "frost"
+     const val INK = "ink"
+ 
+-    /** In the picker's order; [MIST] is the default. */
+     val variants = listOf(MIST, NIGHT, FROST, INK)
+-
+-    /** The mipmap a variant's launcher entry uses (its alias's android:icon; LaunchThemesTest checks). */
+-    fun mipmapOf(variant: String): String = if (variant == MIST) "ic_launcher" else "ic_launcher_$variant"
+-
+-    private const val PKG = "io.github.ccch1mneyyy.dsh_app"
+-
+-    class Alias(val variant: String, val className: String, val enabledByManifest: Boolean) {
+-        override fun toString() = className.substringAfterLast('.')
+-    }
+-
+-    /** The entry every install starts with. */
+-    val ORIGINAL = Alias(MIST, "$PKG.LauncherMist", enabledByManifest = true)
+-
+-    /** 雾蓝 again, once [ORIGINAL] has been switched off. */
+-    val MIST_ALT = Alias(MIST, "$PKG.LauncherMistAlt", enabledByManifest = false)
+-
+-    val aliases = listOf(
+-        ORIGINAL,
+-        MIST_ALT,
+-        Alias(NIGHT, "$PKG.LauncherNight", enabledByManifest = false),
+-        Alias(FROST, "$PKG.LauncherFrost", enabledByManifest = false),
+-        Alias(INK, "$PKG.LauncherInk", enabledByManifest = false),
+-    )
+-
+-    /** Whether [alias] is a launcher entry when its stored setting is [state]. */
+-    fun isOn(alias: Alias, state: Int): Boolean = when (state) {
+-        STATE_ENABLED -> true
+-        STATE_DEFAULT -> alias.enabledByManifest
+-        else -> false
+-    }
+-
+-    /**
+-     * The icon on the launcher. [chosen] is the last pick (it settles the in-between states a
+-     * switch passes through); otherwise an alias other than [ORIGINAL] wins, since [ORIGINAL] is
+-     * only still on next to one until its switch-off.
+-     */
+-    fun current(stateOf: (String) -> Int, chosen: String?): String {
+-        val on = aliases.filter { isOn(it, stateOf(it.className)) }
+-        if (chosen != null && on.any { it.variant == chosen }) return chosen
+-        return on.firstOrNull { it !== ORIGINAL }?.variant ?: MIST
+-    }
+-
+-    /**
+-     * Restore the saved user intent, even when a reboot rolled PackageManager's asynchronous
+-     * component writes back to an older state. [current] must still report the enabled icon until
+-     * these steps succeed. Installs with no saved choice (or an obsolete value) keep their entry.
+-     */
+-    fun settlePlan(stateOf: (String) -> Int, chosen: String?, originalInUse: Boolean): Plan {
+-        val target = chosen?.takeIf { it in variants } ?: current(stateOf, null)
+-        return plan(target, stateOf, originalInUse)
+-    }
+-
+-    /** The alias that shows [variant]: [ORIGINAL] for 雾蓝 while it is still on, else its own. */
+-    fun aliasFor(variant: String, stateOf: (String) -> Int): Alias =
+-        if (variant == MIST && isOn(ORIGINAL, stateOf(ORIGINAL.className))) ORIGINAL
+-        else aliases.first { it.variant == variant && it !== ORIGINAL }
+-
+-    class Step(val className: String, val state: Int) {
+-        override fun toString() = "${className.substringAfterLast('.')}=$state"
+-    }
+-
+-    /**
+-     * Apply [enable], then [disable] (each step a setComponentEnabledSetting). [deferred]: [ORIGINAL]
+-     * stays on for now, and goes once its task is safely out of sight (see [keepOriginal]).
+-     */
+-    class Plan(val target: Alias, val enable: List<Step>, val disable: List<Step>, val deferred: Boolean) {
+-        val isEmpty get() = enable.isEmpty() && disable.isEmpty()
+-    }
+-
+-    /**
+-     * Makes [variant] the only launcher entry. [originalInUse]: a task of ours was opened through
+-     * [ORIGINAL], so switching it off now would close the app (it is then left on, [Plan.deferred]).
+-     */
+-    fun plan(variant: String, stateOf: (String) -> Int, originalInUse: Boolean): Plan {
+-        require(variant in variants) { "unknown icon $variant" }
+-        val target = aliasFor(variant, stateOf)
+-        val enable = if (isOn(target, stateOf(target.className))) emptyList()
+-        else listOf(Step(target.className, if (target.enabledByManifest) STATE_DEFAULT else STATE_ENABLED))
+-        val disable = ArrayList<Step>()
+-        var deferred = false
+-        for (alias in aliases) {
+-            if (alias === target || !isOn(alias, stateOf(alias.className))) continue
+-            when {
+-                !alias.enabledByManifest -> disable += Step(alias.className, STATE_DEFAULT)
+-                originalInUse -> deferred = true
+-                else -> disable += Step(alias.className, STATE_DISABLED)
+-            }
+-        }
+-        return Plan(target, enable, disable, deferred)
+-    }
+-
+-    /** A task of ours as ActivityManager lists it: the components it was opened through, and its activity count. */
+-    class Task(
+-        val openedThrough: List<String?>,
+-        val activities: Int,
+-        val id: Int = -1,
+-        val topPackage: String? = null,
+-    ) {
+-        val openedThroughOriginal get() = ORIGINAL.className in openedThrough
+-    }
+-
+-    /**
+-     * Switching [ORIGINAL] off would close one of [tasks] that is open. A Recents card whose
+-     * activities are gone doesn't count: switching off only takes the card away. A killed process
+-     * can also leave activity records behind, which [keepOriginal] handles at the next resume.
+-     */
+-    fun originalInUse(tasks: List<Task>): Boolean =
+-        tasks.any { it.activities > 0 && it.openedThroughOriginal }
+-
+-    /** Retire only once a different task is resumed, or the app is safely out of sight. */
+-    fun keepOriginal(
+-        tasks: List<Task>,
+-        ownPackage: String,
+-        appVisible: Boolean,
+-        resumedTask: Int?,
+-        interactive: Boolean,
+-        locked: Boolean,
+-    ): Boolean {
+-        val open = tasks.filter { it.activities > 0 && it.openedThroughOriginal }
+-        if (open.isEmpty()) return false
+-        // Unknown tops are protected too: a missing snapshot is not permission to close a picker.
+-        if (open.any { it.topPackage != ownPackage }) return true
+-        if (!interactive || locked) return true
+-        return appVisible && (resumedTask == null || open.any { it.id == resumedTask })
+-    }
+ }
+--- a/java/io/github/ccch1mneyyy/dsh_app/launch/LaunchClipPlugin.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/launch/LaunchClipPlugin.kt
+@@ -17,6 +17,7 @@
+ import androidx.media3.common.PlaybackException
+ import androidx.media3.common.Player
+ import androidx.media3.common.VideoSize
++import androidx.media3.common.util.UnstableApi
+ import androidx.media3.exoplayer.ExoPlayer
+ import io.flutter.embedding.engine.plugins.FlutterPlugin
+ import io.flutter.plugin.common.MethodCall
+@@ -145,6 +146,7 @@
+         clip.player.volume = v
+     }
+ 
++    @androidx.annotation.OptIn(UnstableApi::class)
+     private fun open(path: String?, loop: Boolean, volume: Float, result: MethodChannel.Result) {
+         if (path == null || !File(path).isFile) {
+             result.success(null)
+--- a/java/io/github/ccch1mneyyy/dsh_app/launch/LaunchScreen.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/launch/LaunchScreen.kt
+@@ -120,7 +120,7 @@
+         systemIcon = LaunchThemes.showsIcon(applied, variant)
+         val dpi = LaunchGeometry.iconDpi(sdk, metrics.densityDpi)
+         val app = activity.applicationContext
+-        val iconRes = mipmapOf(variant)
++        val iconRes = LauncherIconPlugin.iconResource(activity)
+         icon = FutureTask { render(app, iconRes, dpi, iconPx) }.also { thread(name = "dsh-launch-icon", isDaemon = true) { it.run() } }
+         val splashExit = sdk >= LaunchGeometry.SPLASH_SDK && listenForSplash(activity)
+         info = mapOf(
+@@ -133,14 +133,6 @@
+             "backgroundBottom" to backgroundOf(activity, applied, dark, top = false),
+             "dark" to dark,
+         )
+-    }
+-
+-    /** The launcher icon's own resource for a 桌面图标 [variant] (LauncherIcons.mipmapOf). */
+-    private fun mipmapOf(variant: String): Int = when (LauncherIcons.mipmapOf(variant)) {
+-        "ic_launcher_night" -> R.mipmap.ic_launcher_night
+-        "ic_launcher_frost" -> R.mipmap.ic_launcher_frost
+-        "ic_launcher_ink" -> R.mipmap.ic_launcher_ink
+-        else -> R.mipmap.ic_launcher
+     }
+ 
+     /** The colour the launch window lays: a plain splash theme's, else the page's ([top] / bottom of 8–11's gradient). */
+@@ -316,7 +308,7 @@
+                 val variant = runCatching { LauncherIconPlugin.current(context) }.getOrDefault(LauncherIcons.MIST)
+                 val dark = LaunchThemeSync.dark(context)
+                 val next = if (sdk >= 33) LaunchThemes.next(LaunchThemeSync.custom(context), dark) { variant } else null
+-                val res = mipmapOf(variant)
++                val res = LauncherIconPlugin.iconResource(context)
+                 mapOf(
+                     "active" to true,
+                     "sdk" to sdk,
+--- a/java/io/github/ccch1mneyyy/dsh_app/launch/LaunchThemes.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/launch/LaunchThemes.kt
+@@ -47,7 +47,9 @@
+      * [dark]: the system is in dark mode now (the page colour follows it).
+      */
+     fun next(custom: Custom?, dark: Boolean, icon: () -> String): String =
+-        if (custom != null) plain(custom, dark) else forIcon(icon())
++        if (custom != null) plain(custom, dark) else icon().let {
++            if (it in LauncherIcons.variants) forIcon(it) else BLANK
++        }
+ 
+     /** An icon-less splash on the colour nearest the custom picture's background. */
+     fun plain(custom: Custom, dark: Boolean): String = when (custom.backdrop) {
+--- a/java/io/github/ccch1mneyyy/dsh_app/media/MediaPlugin.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/media/MediaPlugin.kt
+@@ -17,6 +17,7 @@
+ import android.os.Looper
+ import android.provider.MediaStore
+ import android.provider.Settings
++import androidx.annotation.RequiresApi
+ import io.flutter.embedding.engine.plugins.FlutterPlugin
+ import io.flutter.embedding.engine.plugins.activity.ActivityAware
+ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
+@@ -340,6 +341,7 @@
+         return "${Environment.DIRECTORY_PICTURES}/$ALBUM/${target.name}"
+     }
+ 
++    @RequiresApi(Build.VERSION_CODES.Q)
+     private fun saveToMediaStore(bytes: ByteArray, name: String, mime: String): String {
+         val resolver = context.contentResolver
+         val now = System.currentTimeMillis()
+--- a/java/io/github/ccch1mneyyy/dsh_app/media/MediaVideoPlugin.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/media/MediaVideoPlugin.kt
+@@ -17,6 +17,7 @@
+ import androidx.media3.common.PlaybackException
+ import androidx.media3.common.Player
+ import androidx.media3.common.VideoSize
++import androidx.media3.common.util.UnstableApi
+ import androidx.media3.exoplayer.ExoPlayer
+ import io.flutter.embedding.engine.plugins.FlutterPlugin
+ import io.flutter.embedding.engine.plugins.activity.ActivityAware
+@@ -120,6 +121,7 @@
+ 
+     private fun durationOf(player: ExoPlayer): Long = player.duration.let { if (it == C.TIME_UNSET || it < 0) 0L else it }
+ 
++    @androidx.annotation.OptIn(UnstableApi::class)
+     private fun open(path: String?, audio: Boolean, result: MethodChannel.Result) {
+         if (!MediaVideos.localFile(path)) { result.error("invalid", "a local video file is required", null); return }
+         closeAll()
+@@ -194,6 +196,7 @@
+     }
+ 
+     /** As shown: turned a quarter when the file says so, stretched by its pixel shape. */
++    @androidx.annotation.OptIn(UnstableApi::class)
+     private fun displaySize(format: Format?): Pair<Int, Int> {
+         if (format == null || format.width <= 0 || format.height <= 0) return 0 to 0
+         return MediaVideos.displaySize(format.width, format.height, format.rotationDegrees, format.pixelWidthHeightRatio)
+--- /dev/null
++++ b/java/io/github/ccch1mneyyy/dsh_app/mlkit/EncodedImageOcr.kt
+@@ -0,0 +1,56 @@
++package io.github.ccch1mneyyy.dsh_app.mlkit
++
++import android.content.Context
++import android.graphics.Bitmap
++import android.graphics.BitmapFactory
++import com.google.mlkit.vision.common.InputImage
++import com.google.mlkit.vision.text.TextRecognition
++import com.google.mlkit.vision.text.TextRecognizer
++import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
++import java.util.concurrent.CancellationException
++import java.util.concurrent.Executor
++import java.util.concurrent.Semaphore
++import java.util.concurrent.atomic.AtomicBoolean
++
++/** Local recognition of supplied image data. No screen capture, service, URI or device-control dependency. */
++object EncodedImageOcr {
++    private val slots = Semaphore(2)
++    private val direct = Executor { it.run() }
++
++    fun recognize(context: Context, bytes: ByteArray, active: () -> Boolean, done: (Result<String>) -> Unit) {
++        require(bytes.size in 1..8 * 1024 * 1024) { "Invalid OCR image size" }
++        check(slots.tryAcquire()) { "OCR busy" }
++        var bitmap: Bitmap? = null
++        var engine: TextRecognizer? = null
++        val finished = AtomicBoolean()
++        fun finish(result: Result<String>) {
++            if (!finished.compareAndSet(false, true)) return
++            val cleanup = try {
++                try { engine?.close() } finally { bitmap?.recycle() }
++                result
++            } catch (e: Exception) { Result.failure(e) } finally { slots.release() }
++            done(cleanup)
++        }
++        try {
++            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
++            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
++            require(bounds.outWidth > 0 && bounds.outHeight > 0 && bounds.outWidth.toLong() * bounds.outHeight <= 4_000_000) { "Invalid OCR image or exceeds 4 MP" }
++            if (!active()) throw CancellationException("OCR cancelled")
++            val image = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size)) { "Invalid OCR image" }
++            bitmap = image
++            MlKitRuntime.initialize(context)
++            val recognizer = TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
++            engine = recognizer
++            if (!active()) throw CancellationException("OCR cancelled")
++            recognizer.process(InputImage.fromBitmap(image, 0)).addOnCompleteListener(direct) { task ->
++                // The SDK has no task cancellation. Keep the bitmap/permit until the original task terminates.
++                val result = try {
++                    if (!active() || task.isCanceled) throw CancellationException("OCR cancelled")
++                    if (!task.isSuccessful) throw (task.exception ?: IllegalStateException("OCR failed"))
++                    Result.success(task.result.text.also { require(it.length <= 65536) { "OCR text too long" } })
++                } catch (e: Exception) { Result.failure(e) }
++                finish(result)
++            }
++        } catch (e: Exception) { finish(Result.failure(e)) }
++    }
++}
+--- a/java/io/github/ccch1mneyyy/dsh_app/pet/AskBar.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/pet/AskBar.kt
+@@ -1,5 +1,7 @@
+ package io.github.ccch1mneyyy.dsh_app.pet
+ 
++import androidx.appcompat.widget.AppCompatEditText
++import io.github.ccch1mneyyy.dsh_app.ui.overlayWidgetContext
+ import io.github.ccch1mneyyy.dsh_app.R
+ import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
+ import android.animation.ValueAnimator
+@@ -186,7 +188,7 @@
+         setTextColor(palette.onTonal)
+         background = GradientDrawable().apply { cornerRadius = context.dp(14f).toFloat(); setColor(palette.tonal) }
+     }
+-    val input: EditText = object : EditText(context) {
++    val input: EditText = object : AppCompatEditText(overlayWidgetContext(context)) {
+         // Back with the keyboard up closes the bar at once, as phone control's input does.
+         override fun onKeyPreIme(keyCode: Int, event: KeyEvent?): Boolean {
+             if (keyCode == KeyEvent.KEYCODE_BACK && event?.action == KeyEvent.ACTION_UP) {
+--- a/java/io/github/ccch1mneyyy/dsh_app/pet/OverlayViews.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/pet/OverlayViews.kt
+@@ -1,5 +1,7 @@
+ package io.github.ccch1mneyyy.dsh_app.pet
+ 
++import androidx.appcompat.widget.AppCompatTextView
++import io.github.ccch1mneyyy.dsh_app.ui.overlayWidgetContext
+ import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
+ import io.github.ccch1mneyyy.dsh_app.R
+ import io.github.ccch1mneyyy.dsh_app.phone.PromptInputPolicy
+@@ -381,7 +383,7 @@
+  * this app is sending input itself ([PromptInputPolicy] says why that is the line).
+  */
+ @SuppressLint("ViewConstructor")
+-internal class GuardedButton(context: Context, private val armedAt: Long) : TextView(context) {
++internal class GuardedButton(context: Context, private val armedAt: Long) : AppCompatTextView(overlayWidgetContext(context)) {
+     private val a11y = context.getSystemService(AccessibilityManager::class.java)
+     private var rejected = false
+ 
+--- a/java/io/github/ccch1mneyyy/dsh_app/pet/PetOverlayPlugin.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/pet/PetOverlayPlugin.kt
+@@ -165,6 +165,8 @@
+ 
+     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+         activity = binding.activity
++        // 桌宠悬浮窗需要一个可承载 PopupWindow 的 Activity；
++        // 通道 handler 在引擎注册时已绑定，与 Activity 生命周期无关。
+     }
+ 
+     override fun onDetachedFromActivityForConfigChanges() {
+--- a/java/io/github/ccch1mneyyy/dsh_app/pet/PetScreenshot.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/pet/PetScreenshot.kt
+@@ -68,6 +68,10 @@
+ 
+     private fun start(capture: Capture) {
+         if (capture.completion.finished) return
++        if (Build.VERSION.SDK_INT < 30) {
++            finish(capture, Result(error = Error.UNSUPPORTED))
++            return
++        }
+         if (PhoneA11yService.instance !== capture.service) {
+             finish(capture, Result(error = Error.ACCESSIBILITY_REQUIRED))
+             return
+--- a/java/io/github/ccch1mneyyy/dsh_app/phone/PhonePromptUi.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/PhonePromptUi.kt
+@@ -1,5 +1,7 @@
+ package io.github.ccch1mneyyy.dsh_app.phone
+ 
++import androidx.appcompat.widget.AppCompatTextView
++import io.github.ccch1mneyyy.dsh_app.ui.overlayWidgetContext
+ import android.app.Activity
+ import android.app.Dialog
+ import android.content.Context
+@@ -202,7 +204,7 @@
+     private fun dp(ctx: Context, value: Int) = (ctx.resources.displayMetrics.density * value).toInt()
+ 
+     /** Same injected/obscured-input boundary as ControlOverlay, also used by the Activity fallback. */
+-    internal class PromptButton(ctx: Context, private val armedAt: Long, private val live: () -> Boolean) : TextView(ctx) {
++    internal class PromptButton(ctx: Context, private val armedAt: Long, private val live: () -> Boolean) : AppCompatTextView(overlayWidgetContext(ctx)) {
+         private val a11y = ctx.getSystemService(AccessibilityManager::class.java)
+         private var rejected = false
+         init { filterTouchesWhenObscured = true; isClickable = true; isFocusable = true; gravity = Gravity.CENTER }
+--- a/java/io/github/ccch1mneyyy/dsh_app/phone/PhoneTaskSessions.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/PhoneTaskSessions.kt
+@@ -727,6 +727,9 @@
+             synchronized(lock) { clearWaiting(task) }
+             changed()
+         }
++        // Legado 侧的 Kotlin 版本不再把嵌套 synchronized lambda 里 while(true)
++        // 的非局部 return 判定为穷尽；该循环本就没有正常出口，此处仅作不可达兜底。
++        error("unreachable: admission wait loop exited without a decision")
+     }
+ 
+     fun task(taskId: Long): Task? = all().firstOrNull { it.tasks.snapshot().id == taskId }
+--- a/java/io/github/ccch1mneyyy/dsh_app/phone/SafetyGate.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/SafetyGate.kt
+@@ -117,7 +117,8 @@
+  * the model, not this code). Public so the screen reader can mark `⚠` with the same word list.
+  */
+ object SafetyRules {
+-    const val OWN_PACKAGE = "io.github.ccch1mneyyy.dsh_app"
++    // Shared build identity also applies in the privileged helper process.
++    const val OWN_PACKAGE = io.github.ccch1mneyyy.dsh_app.BuildConfig.HOST_APPLICATION_ID
+     internal const val OWN_APP_NO_PAGING = "这是 DSH 自己的界面，只读当前这一页，不翻页。" // l10n:keep agent result
+     internal fun isOwnCollectPackage(pkg: String?, installedPackage: String): Boolean =
+         pkg == OWN_PACKAGE || pkg == installedPackage
+--- a/java/io/github/ccch1mneyyy/dsh_app/phone/a11y/ControlOverlay.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/a11y/ControlOverlay.kt
+@@ -8,6 +8,8 @@
+ 
+ package io.github.ccch1mneyyy.dsh_app.phone.a11y
+ 
++import androidx.appcompat.widget.AppCompatTextView
++import io.github.ccch1mneyyy.dsh_app.ui.overlayWidgetContext
+ import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
+ import io.github.ccch1mneyyy.dsh_app.R
+ import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundPreview
+@@ -57,6 +59,7 @@
+ import io.github.ccch1mneyyy.dsh_app.phone.HandoffResult
+ import io.github.ccch1mneyyy.dsh_app.phone.HandoffTakeover
+ import io.github.ccch1mneyyy.dsh_app.notify.LiveActivity
++import io.github.ccch1mneyyy.dsh_app.shortcuts.EntryActivity
+ import io.github.ccch1mneyyy.dsh_app.phone.PhoneControl
+ import io.github.ccch1mneyyy.dsh_app.phone.PhoneRegistry
+ import io.github.ccch1mneyyy.dsh_app.phone.PhoneThoughts
+@@ -1154,8 +1157,8 @@
+         val control = PhoneControl.peek()
+         val session = control?.liveTask()?.id?.let { control.taskSession(it) }
+         if (control == null || !control.reopen(session, null)) {
+-            val intent = service.packageManager.getLaunchIntentForPackage(service.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+-            try { if (intent != null) service.startActivity(intent) } catch (e: Exception) { Log.w(TAG, "back to app: ${e.javaClass.simpleName}") }
++            val intent = EntryActivity.openApp(service).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++            try { service.startActivity(intent) } catch (e: Exception) { Log.w(TAG, "back to app: ${e.javaClass.simpleName}") }
+         }
+     }
+ 
+@@ -1538,7 +1541,7 @@
+      * out. What the card guards against is the assistant, and every input it sends is ours and marked
+      * (PromptInputPolicy has the full rule).
+      */
+-    private inner class GuardedButton(context: Context, private val armedAt: Long) : TextView(context) {
++    private inner class GuardedButton(context: Context, private val armedAt: Long) : AppCompatTextView(overlayWidgetContext(context)) {
+         private var rejected = false
+ 
+         init { filterTouchesWhenObscured = true; isClickable = true; isFocusable = true; gravity = Gravity.CENTER }
+--- a/java/io/github/ccch1mneyyy/dsh_app/phone/a11y/OverlayCapsule.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/a11y/OverlayCapsule.kt
+@@ -1,5 +1,8 @@
+ package io.github.ccch1mneyyy.dsh_app.phone.a11y
+ 
++import androidx.appcompat.widget.AppCompatTextView
++import androidx.appcompat.widget.AppCompatEditText
++import io.github.ccch1mneyyy.dsh_app.ui.overlayWidgetContext
+ import android.animation.Animator
+ import android.animation.AnimatorListenerAdapter
+ import android.animation.ValueAnimator
+@@ -336,7 +339,7 @@
+     }
+ 
+     /** 插话: a field that only takes the keyboard once tapped (the window is not focusable till then). */
+-    val input: EditText = object : EditText(ctx) {
++    val input: EditText = object : AppCompatEditText(overlayWidgetContext(ctx)) {
+         override fun onKeyPreIme(keyCode: Int, event: KeyEvent?): Boolean {
+             if (keyCode == KeyEvent.KEYCODE_BACK && event?.action == KeyEvent.ACTION_UP) { actions.inputDone(); return true }
+             return super.onKeyPreIme(keyCode, event)
+@@ -445,7 +448,7 @@
+     }
+ 
+     /** One past step, level with the line; its node on the timeline is the body's to draw. */
+-    private inner class StepRow : TextView(ctx) {
++    private inner class StepRow : AppCompatTextView(overlayWidgetContext(ctx)) {
+         init {
+             textSize = 13f
+             setTextColor(c.muted)
+--- a/java/io/github/ccch1mneyyy/dsh_app/phone/background/AdbStarter.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/background/AdbStarter.kt
+@@ -6,7 +6,6 @@
+ import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
+ import io.github.ccch1mneyyy.dsh_app.R
+ import android.content.Context
+-import android.net.InetAddresses
+ import android.os.Build
+ import android.provider.Settings
+ import io.github.muntashirakon.adb.AbsAdbConnectionManager
+@@ -248,6 +247,6 @@
+         runCatching { connectMdns?.stop() }; connectMdns = null
+     }
+ 
+-    private fun loopback(): InetAddress = InetAddresses.parseNumericAddress("127.0.0.1")
++    private fun loopback(): InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+     private fun fail(reason: String): Map<String, Any?> = mapOf("ok" to false, "reason" to reason)
+ }
+--- a/java/io/github/ccch1mneyyy/dsh_app/phone/background/BackgroundInputProbe.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/background/BackgroundInputProbe.kt
+@@ -5,6 +5,7 @@
+ import android.content.ComponentName
+ import android.content.Context
+ import android.content.Intent
++import android.os.Build
+ import android.os.Bundle
+ import android.os.Handler
+ import android.os.Looper
+@@ -74,6 +75,7 @@
+ 
+     fun verify(send: (InputProbe.Target, Long) -> Unit) {
+         try {
++            if (Build.VERSION.SDK_INT < BackgroundPolicy.MIN_SDK) throw probe.failure("inputWindowNotReady")
+             if (Looper.myLooper() == ui.looper || display.displayId <= Display.DEFAULT_DISPLAY || !display.isValid)
+                 throw probe.failure("inputWindowNotReady")
+             probe.entered(InputProbeDiagnostics.Stage.ACTIVITY_START)
+--- a/java/io/github/ccch1mneyyy/dsh_app/phone/background/BackgroundProbeActivity.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/background/BackgroundProbeActivity.kt
+@@ -5,6 +5,7 @@
+ import android.app.Activity
+ import android.graphics.Canvas
+ import android.graphics.Color
++import android.os.Build
+ import android.os.Bundle
+ import android.os.Handler
+ import android.os.Looper
+@@ -37,6 +38,10 @@
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
++        if (Build.VERSION.SDK_INT < BackgroundPolicy.MIN_SDK) {
++            finishAndRemoveTask()
++            return
++        }
+         receiver = intent.getParcelableExtra(ProbeActivityContract.RECEIVER)
+         nonce = intent.getStringExtra(ProbeActivityContract.NONCE)
+         expectedDisplay = intent.getIntExtra(ProbeActivityContract.DISPLAY, Display.INVALID_DISPLAY)
+@@ -62,7 +67,7 @@
+             override fun onDraw(canvas: Canvas) { canvas.drawColor(Color.BLACK) }
+             override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+                 super.onSizeChanged(w, h, oldw, oldh)
+-                if (frameRequested || w < 4 || h < 4) return
++                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || frameRequested || w < 4 || h < 4) return
+                 frameRequested = true
+                 viewTreeObserver.registerFrameCommitCallback {
+                     ui.post { frameCommitted = true; maybeArm() }
+@@ -142,7 +147,7 @@
+ 
+ /** Private Binder messages, never marshalled into the adb/root byte stream. */
+ internal object ProbeActivityContract {
+-    const val PACKAGE = BuildConfig.APPLICATION_ID
++    const val PACKAGE = BuildConfig.HOST_APPLICATION_ID
+     const val ACTIVITY = "io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundProbeActivity"
+     const val RECEIVER = "receiver"
+     const val NONCE = "nonce"
+--- a/java/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedDisplayCore.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedDisplayCore.kt
+@@ -1034,8 +1034,10 @@
+             val token = taskType.getField("token")
+             val tasks = rows.map { value ->
+                 val task = value as? ActivityManager.RunningTaskInfo ?: throw Fault("launchUnconfirmed")
+-                if (users[task.taskId] != userId.getInt(task)) throw Fault("launchUnconfirmed")
+-                BackgroundOpenTasks.Row(task.taskId, displayField.getInt(task), task.baseActivity?.packageName,
++                @Suppress("DEPRECATION")
++                val taskId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) task.taskId else task.id
++                if (users[taskId] != userId.getInt(task)) throw Fault("launchUnconfirmed")
++                BackgroundOpenTasks.Row(taskId, displayField.getInt(task), task.baseActivity?.packageName,
+                     task.topActivity?.packageName, taskUid(task), focused.getBoolean(task), visible.getBoolean(task), token.get(task))
+             }
+             return when (val result = BackgroundOpenTasks.select(displayId, pkg, uid, targetUser, users, tasks)) {
+--- a/java/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedKeepJob.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedKeepJob.kt
+@@ -52,6 +52,7 @@
+                 .getString("keptMode", "off")?.takeIf { it in PrivilegedKeepState.MODES } ?: "off"
+         }
+         fun schedule(context: Context) {
++            if (Build.VERSION.SDK_INT < BackgroundPolicy.MIN_SDK) return
+             val mode = wanted(context)
+             if (mode == "off") return
+             val job = JobInfo.Builder(JOB_ID, ComponentName(context, PrivilegedKeepJob::class.java))
+--- a/java/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedProtocol.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedProtocol.kt
+@@ -193,7 +193,8 @@
+     /** 自动恢复无障碍: grants [APP_PACKAGE] WRITE_SECURE_SETTINGS in [USER]; nothing else is grantable. */
+     const val OP_GRANT_SECURE_SETTINGS = "grantSecureSettings"
+     const val USER = "user"
+-    const val APP_PACKAGE = BuildConfig.APPLICATION_ID
++    // Shared build identity also applies in the privileged helper process.
++    const val APP_PACKAGE = BuildConfig.HOST_APPLICATION_ID
+ 
+     const val INJECT_OK = "injectOk"
+     /** Gate only, with INJECT_OK false: the failing injection's [ERROR] code. Older cores omit it. */
+--- a/java/io/github/ccch1mneyyy/dsh_app/phone/selfcheck/PhoneSelfCheckTargetActivity.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/selfcheck/PhoneSelfCheckTargetActivity.kt
+@@ -8,6 +8,7 @@
+ import android.content.pm.PackageManager
+ import android.graphics.Canvas
+ import android.graphics.Paint
++import android.os.Build
+ import android.os.Bundle
+ import android.os.Handler
+ import android.os.Looper
+@@ -20,6 +21,7 @@
+ import android.widget.TextView
+ import io.github.ccch1mneyyy.dsh_app.R
+ import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
++import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundPolicy
+ import io.github.ccch1mneyyy.dsh_app.phone.AppVisibility
+ import java.util.concurrent.FutureTask
+ import java.util.concurrent.TimeUnit
+@@ -33,6 +35,10 @@
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
++        if (Build.VERSION.SDK_INT < BackgroundPolicy.MIN_SDK) {
++            finish()
++            return
++        }
+         val original = PhoneSelfCheckTarget.find(intent.identifier)
+         ticket = original
+         if (original == null || !original.state.register(this, display?.displayId ?: -1, taskId)) {
+@@ -92,6 +98,7 @@
+ 
+     internal fun advance(original: PhoneSelfCheckTarget.Ticket, stage: TargetContract.FrameStage): Boolean {
+         check(Looper.myLooper() == Looper.getMainLooper())
++        if (Build.VERSION.SDK_INT < BackgroundPolicy.MIN_SDK) return false
+         val label = phaseLabel ?: return false
+         val pixels = pattern ?: return false
+         if (ticket !== original || isFinishing || isDestroyed ||
+@@ -176,6 +183,7 @@
+ 
+     /** Coordinator worker only. host/live are resolved in the original main-thread launch job. */
+     fun launch(ticket: Ticket, displayId: Int, host: () -> Activity?, live: () -> Boolean): TargetState.Facts {
++        if (Build.VERSION.SDK_INT < BackgroundPolicy.MIN_SDK) return snapshot(ticket)
+         check(Looper.myLooper() != Looper.getMainLooper())
+         if (ticket.state.schedule(displayId)) {
+             val job = FutureTask<Unit> {
+@@ -269,6 +277,7 @@
+ 
+     /** Absence and Binder exceptions are not proof that a queued launch never happened. */
+     private fun inspectTask(ticket: Ticket) {
++        if (Build.VERSION.SDK_INT < BackgroundPolicy.MIN_SDK) return
+         val app = ticket.app ?: return
+         try {
+             val candidates = ticket.appTask?.let { listOf(it) }
+--- /dev/null
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/skills/PhoneSkillBridge.kt
+@@ -0,0 +1,142 @@
++package io.github.ccch1mneyyy.dsh_app.phone.skills
++
++import io.github.ccch1mneyyy.dsh_app.runtime.PhoneSkillInstallResult
++import io.github.ccch1mneyyy.dsh_app.runtime.PhoneSkillWrite
++import io.github.ccch1mneyyy.dsh_app.runtime.PhoneSkillBundleInstaller
++import java.util.Locale
++
++/** Local MethodChannel adapter. Invoke on a worker: parsing/rendering never runs on the UI thread. */
++internal class PhoneSkillBridge(
++    private val drafts: PhoneSkillDrafts,
++    private val save: (PhoneSkillWrite, (PhoneSkillInstallResult) -> Unit) -> Unit,
++    private val changed: () -> Unit,
++    private val check: (PhoneSkillWrite.SaveBinding, PhoneSkillBundleInstaller.Publication, (PhoneSkillInstallResult) -> Unit) -> Unit =
++        { binding, publication, done -> done(PhoneSkillInstallResult.BundleUnverified(binding.identity, publication,
++            PhoneSkillBundleInstaller.Verification.ORIGIN_UNAVAILABLE)) },
++) {
++    fun call(client: PhoneSkillDrafts.Client, method: String, arguments: Any?): Map<String, Any?> {
++        val a = arguments as? Map<*, *> ?: return rejected("invalid")
++        val task = positive(a["taskId"]) ?: return rejected("invalid")
++        return when (method) {
++            "skillDraft" -> when (a["action"] ?: "open") {
++                "open" -> {
++                    if (!keys(a, "action", "taskId", "generation", "confirmed")) return rejected("invalid")
++                    val generation = positive(a["generation"]) ?: return rejected("invalid")
++                    reply(drafts.open(client, PhoneTaskTrace.OwnerKey(task, generation), a["confirmed"] == true))
++                }
++                "view" -> {
++                    if (!keys(a, "action", "taskId", "draftId")) return rejected("invalid")
++                    val id = id(a) ?: return rejected("invalid")
++                    reply(drafts.view(client, id, task))
++                }
++                "edit" -> {
++                    if (!keys(a, "action", "taskId", "draftId", "revision", "goal", "prerequisites", "checkpoints", "stepOrder")) return rejected("invalid")
++                    val id = id(a) ?: return rejected("invalid")
++                    val revision = positive(a["revision"]) ?: return rejected("invalid")
++                    val goal = a["goal"] as? String ?: return rejected("invalid")
++                    val prerequisites = a["prerequisites"] as? String ?: return rejected("invalid")
++                    val checkpoints = a["checkpoints"] as? List<*> ?: return rejected("invalid")
++                    val order = a["stepOrder"] as? List<*> ?: return rejected("invalid")
++                    if (checkpoints.size > PhoneTaskTrace.MAX_STEPS || order.size > PhoneTaskTrace.MAX_STEPS) return rejected("too_large")
++                    if (checkpoints.any { it !is String } || order.any { integer(it) == null }) return rejected("invalid")
++                    val positions = order.map { integer(it)!! }
++                    if (positions.any { it !in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() }) return rejected("invalid")
++                    reply(drafts.edit(client, id, task, revision, PhoneSkillDrafts.Edit(goal, prerequisites,
++                        checkpoints.map { it as String }, positions.map { it.toInt() })))
++                }
++                else -> rejected("invalid")
++            }
++            "saveSkillDraft" -> {
++                if (!keys(a, "taskId", "draftId", "revision", "confirmed")) return rejected("invalid")
++                val id = id(a) ?: return rejected("invalid")
++                val revision = positive(a["revision"]) ?: return rejected("invalid")
++                when (val begun = drafts.beginSave(client, id, task, revision, a["confirmed"] == true)) {
++                    is PhoneSkillDrafts.Started -> {
++                        // beginSave released the manager monitor. Runtime owns the only commit permit.
++                        save(begun.write) {
++                            drafts.saved(id, begun.write)
++                            changed()
++                        }
++                        writeState(id, begun.write)
++                    }
++                    is PhoneSkillDrafts.Existing -> writeState(id, begun.write)
++                    is PhoneSkillDrafts.Rejected -> rejected(begun.code.name.lowercase(Locale.ROOT))
++                    is PhoneSkillDrafts.Terminal -> terminal(begun)
++                }
++            }
++            "discardSkillDraft" -> {
++                if (!keys(a, "taskId", "draftId")) return rejected("invalid")
++                val id = id(a) ?: return rejected("invalid")
++                reply(drafts.discard(client, id, task))
++            }
++            else -> rejected("invalid")
++        }
++    }
++
++    /** New read-only action only: never block controlIo waiting for the rootfs worker. */
++    fun checkSave(client: PhoneSkillDrafts.Client, arguments: Any?, onDone: (Map<String, Any?>) -> Unit) {
++        val a = arguments as? Map<*, *>
++        if (a == null || a.keys != setOf("action", "taskId", "draftId", "name", "bundleRevision") || a["action"] != "check_save") {
++            onDone(rejected("invalid")); return
++        }
++        val task = positive(a["taskId"])
++        val draft = id(a)
++        val name = (a["name"] as? String)?.takeIf { NAME.matches(it) }
++        val revision = (a["bundleRevision"] as? String)?.takeIf { ID.matches(it) }
++        if (task == null || draft == null || name == null || revision == null) { onDone(rejected("invalid")); return }
++        when (val begun = drafts.beginCheck(client, draft, task, name, revision)) {
++            is PhoneSkillDrafts.Check.Immediate -> onDone(reply(begun.reply))
++            is PhoneSkillDrafts.Check.Saving -> onDone(writeState(draft, begun.write))
++            is PhoneSkillDrafts.Query -> check(begun.binding, begun.publication) { result ->
++                // Runtime calls here in the physical reader job's finally. UI retirement does
++                // not release the pin; update/clear it first, independent of reply attachment.
++                val value = reply(drafts.completeCheck(begun, result))
++                try { changed() } finally { onDone(value) }
++            }
++        }
++    }
++
++    private fun writeState(id: String, write: PhoneSkillWrite): Map<String, Any?> {
++        // A real callback/result may already have won, including synchronous Runtime refusal.
++        if (write.result() != null) return reply(drafts.saved(id, write))
++        return when (write.phase()) {
++            PhoneSkillWrite.Phase.STAGING -> saving(write, "staging")
++            PhoneSkillWrite.Phase.COMMITTING -> saving(write, "committing")
++            PhoneSkillWrite.Phase.CANCELLED -> rejected("stale")
++            PhoneSkillWrite.Phase.FINISHED -> reply(drafts.saved(id, write))
++        }
++    }
++
++    private fun reply(value: PhoneSkillDrafts.Reply): Map<String, Any?> = when (value) {
++        is PhoneSkillDrafts.Shown -> value.view.let { v -> mapOf("kind" to "shown", "draft" to linkedMapOf(
++            "draftId" to v.draftId, "taskId" to v.owner.taskId, "generation" to v.owner.lifecycle,
++            "revision" to v.revision, "skillName" to v.skillName, "markdown" to v.markdown,
++            "stepOrder" to v.stepOrder, "parameterizedFields" to v.parameterizedFields,
++            "phase" to v.phase?.name?.lowercase(Locale.ROOT)).also {
++                if (v.bundleRevision != null) it["bundleRevision"] = v.bundleRevision
++            }) }
++        is PhoneSkillDrafts.Terminal -> terminal(value)
++        is PhoneSkillDrafts.Rejected -> rejected(value.code.name.lowercase(Locale.ROOT))
++        PhoneSkillDrafts.Discarded -> mapOf("kind" to "discarded")
++    }
++    private fun saving(write: PhoneSkillWrite, phase: String): Map<String, Any?> =
++        linkedMapOf<String, Any?>("kind" to "saving", "phase" to phase).also { out ->
++            write.bundle?.identity?.let { out["name"] = it.name; out["bundleRevision"] = it.revision }
++        }
++    private fun terminal(value: PhoneSkillDrafts.Terminal): Map<String, Any?> = when (value) {
++        is PhoneSkillDrafts.Saved -> linkedMapOf<String, Any?>("kind" to "saved", "name" to value.name,
++            "relativePath" to value.relativePath).also { out -> value.bundle?.let { out["bundleRevision"] = it.revision } }
++        is PhoneSkillDrafts.Unverified -> mapOf("kind" to "unverified", "name" to value.bundle.name,
++            "relativePath" to "skills/${value.bundle.name}/SKILL.md", "bundleRevision" to value.bundle.revision,
++            "publication" to value.publication.name.lowercase(Locale.ROOT), "code" to value.code.name.lowercase(Locale.ROOT))
++    }
++    private fun id(a: Map<*, *>): String? = (a["draftId"] as? String)?.takeIf { ID.matches(it) }
++    private fun keys(a: Map<*, *>, vararg allowed: String): Boolean = a.keys.all { it in allowed }
++    private fun positive(value: Any?): Long? = integer(value)?.takeIf { it > 0 }
++    private fun integer(value: Any?): Long? = when (value) { is Int -> value.toLong(); is Long -> value; else -> null }
++    companion object {
++        private val ID = Regex("[a-f0-9]{32}")
++        private val NAME = Regex("phone-task-[a-f0-9]{32}")
++        fun rejected(code: String): Map<String, Any?> = mapOf("kind" to "rejected", "code" to code)
++    }
++}
+--- /dev/null
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/skills/PhoneSkillLifecycle.kt
+@@ -0,0 +1,52 @@
++package io.github.ccch1mneyyy.dsh_app.phone.skills
++
++import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
++
++/** Legacy single-task integration. No rendering/IO; callers never acquire PhoneTasks from this lock. */
++internal class PhoneSkillLifecycle(private val trace: PhoneTaskTrace, private val drafts: PhoneSkillDrafts) {
++    private data class Active(val owner: PhoneTasks.Owner)
++    private var active: Active? = null
++    private var running = false
++
++    @Synchronized fun launched() { running = true }
++
++    /** Core invokes this after trace.start, under runIfCurrent for the original new-task owner. */
++    @Synchronized fun started(owner: PhoneTasks.Owner) {
++        active?.let { trace.complete(it.owner, false) }
++        active = null
++        if (!running) { trace.discard(PhoneTaskTrace.key(owner)); return }
++        active = Active(owner)
++    }
++
++    /** Registry-owned scopes are independent; never adopt or end the legacy single active slot. */
++    @Synchronized fun startManaged(owner: PhoneTasks.Owner): Long? {
++        if (!running) return null
++        trace.start(owner)
++        return drafts.currentEpoch()
++    }
++
++    /** An old listener delivery cannot retire a newer task. Stop/idle/invalidation never qualify. */
++    @Synchronized fun changed(snapshot: PhoneTasks.Snapshot) {
++        val a = active ?: return
++        if (snapshot.id > a.owner.taskId || (snapshot.id == a.owner.taskId &&
++                (snapshot.lifecycle > a.owner.lifecycle || (snapshot.lifecycle == a.owner.lifecycle && !snapshot.active)))) {
++            trace.complete(a.owner, false)
++            active = null
++        }
++    }
++
++    /** Native integration only: B2 calls after real body drain AND cleanup, with its start-time epoch. */
++    @Synchronized fun completeDrained(owner: PhoneTasks.Owner, startedEpoch: Long, completion: String): Boolean {
++        if (!running || startedEpoch != drafts.currentEpoch()) return false
++        trace.complete(owner, completion == "completed")
++        val snapshot = trace.snapshot(owner) ?: return false
++        return drafts.offer(startedEpoch, snapshot)
++    }
++
++    @Synchronized fun retired() {
++        running = false
++        active = null
++        drafts.onEngineRetired()
++        trace.clear()
++    }
++}
+--- /dev/null
++++ b/java/io/github/ccch1mneyyy/dsh_app/phone/skills/PhoneSkillNavigationRoute.kt
+@@ -0,0 +1,53 @@
++package io.github.ccch1mneyyy.dsh_app.phone.skills
++
++import io.github.ccch1mneyyy.dsh_app.phone.Json
++import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
++import io.github.ccch1mneyyy.dsh_app.runtime.PhoneSkillBundleInstaller
++import io.github.ccch1mneyyy.dsh_app.runtime.PhoneSkillBundleReader
++
++/** Complete native trace only. Does not register a descriptor or infer facts from tool success. */
++internal object PhoneSkillNavigationRoute {
++    private const val ID = "markor-navigation-v1"
++    private val relation = PhoneSkillRoute.Step(PhoneSkillRoute.Op.SELECT_OPTION, "app1", PhoneScreen.MAIN,
++        "navigation", "bottom-tabs", PhoneSkillRoute.Value.OptionLiteral("more"), PhoneSkillRoute.Post.OptionSelected)
++    sealed interface Result {
++        data object NotEligible : Result
++        data class Ready(val preview: PhoneSkillDraft.Ready, val bundle: PhoneSkillBundleInstaller.Document) : Result
++        data class Invalid(val reason: PhoneSkillBundleReader.Reason) : Result
++    }
++
++    fun build(source: PhoneTaskTrace.Snapshot, template: PhoneSkillDraft.Ready,
++        revision: String, draftRevision: Long,
++        descriptors: Map<String, PhoneSkillRoute.Descriptor>): Result {
++        val descriptor = descriptors[ID] ?: return Result.NotEligible
++        if (relation !in descriptor.steps || "app1" !in descriptor.slots ||
++            !source.canDraft || source.steps.size !in 1..16) return Result.NotEligible
++        val first = source.steps.first().navigation ?: return Result.NotEligible
++        if (source.steps.any { step ->
++            val witness = step.navigation
++            step.action != PhoneTaskTrace.Action.TAP || step.screen != PhoneScreen.MAIN ||
++                !step.postObservationAvailable || witness == null || witness.uid != first.uid ||
++                witness.version != first.version || witness.updated != first.updated ||
++                witness.signingDigest != first.signingDigest
++        }) return Result.NotEligible
++        if (source.owner != template.owner) return Result.Invalid(PhoneSkillBundleReader.Reason.INTEGRITY)
++        val summary = source.steps.indices.joinToString("\n") { index ->
++            "${index + 1}. 核对当前所选应用、导航页面和唯一更多选项；已选中不再点击，否则只尝试一次，并核对实际选中状态。"
++        }
++        val preview = PhoneSkillDraft.withRouteSummary(template, summary)
++            ?: return Result.Invalid(PhoneSkillBundleReader.Reason.SIZE)
++        val route = Json.write(mapOf("schema" to 1, "skillName" to preview.skillName,
++            "bundleRevision" to revision, "descriptorSet" to ID,
++            "appSlots" to listOf(mapOf("key" to "app1", "kind" to "user_selected_app")),
++            "parameters" to emptyList<Any>(), "steps" to source.steps.map {
++                mapOf("op" to "select_option", "appSlot" to "app1", "screen" to "main",
++                    "pageKey" to "navigation", "targetKey" to "bottom-tabs", "value" to mapOf("literal" to "more"),
++                    "post" to mapOf("kind" to "option_selected"))
++            })).toByteArray(Charsets.UTF_8)
++        return when (val frozen = PhoneSkillBundleInstaller.freeze(preview.skillName, revision, draftRevision,
++            preview.markdown.toByteArray(Charsets.UTF_8), route, descriptors)) {
++            is PhoneSkillBundleInstaller.Frozen.Ready -> Result.Ready(preview, frozen.document)
++            is PhoneSkillBundleInstaller.Frozen.Refused -> Result.Invalid(frozen.reason)
++        }
++    }
++}
+--- a/java/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt
+@@ -84,7 +84,7 @@
+      * [binds] are extra proot `-b host:guest` mounts, inserted before the guest command.
+      * [safe] boots the rescue profile instead of `web` (see [SafeMode.profileArg]).
+      */
+-    fun start(guestEnv: Map<String, String>, binds: List<String> = emptyList(), safe: Boolean = false, phone: Boolean = false, directEngine: Boolean = false, directFailed: Boolean = false, searchOverlay: Boolean = false, authOverlay: Boolean = false, speechOverlay: Boolean = false, tawcEngine: Boolean = false, tawcFailed: Boolean = false, onLaunchMethod: ((Boolean) -> Unit)? = null) {
++    fun start(guestEnv: Map<String, String>, binds: List<String> = emptyList(), safe: Boolean = false, phone: Boolean = false, directEngine: Boolean = false, directFailed: Boolean = false, searchOverlay: Boolean = false, authOverlay: Boolean = false, speechOverlay: Boolean = false, readingOverlay: Boolean = false, tawcEngine: Boolean = false, tawcFailed: Boolean = false, onLaunchMethod: ((Boolean) -> Unit)? = null) {
+         check(process == null) { "already started" }
+         // tawcroot wins over Direct when both are on; like Direct it needs PRoot's fake hard links gone.
+         val tawcWanted = tawcEngine && !safe
+@@ -144,6 +144,8 @@
+         var authPending = !safe && authOverlay && AppAuthGuest.file(rootfs).isFile
+         // On-device voice input: the recognizer's phone settings, same rule.
+         var speechPending = !safe && speechOverlay && SpeechGuest.file(rootfs).isFile
++        // Reading tools: Legado's MCP endpoint becomes a built-in agent tool source.
++        var readingPending = !safe && readingOverlay && LegadoMcpGuest.file(rootfs).isFile
+         for (arg in launchArgv) {
+             if (!bindsPlaced && arg == "/usr/bin/env") {
+                 allBinds.forEach { argv += "-b"; argv += it }
+@@ -164,7 +166,9 @@
+                 if (withAuth != null) authPending = false
+                 val withSpeech = if (speechPending) SpeechGuest.launchArg(withAuth ?: withSearch ?: withPhone ?: selected ?: arg) else null
+                 if (withSpeech != null) speechPending = false
+-                argv += expand(withSpeech ?: withAuth ?: withSearch ?: withPhone ?: selected ?: arg)
++                val withReading = if (readingPending) LegadoMcpGuest.launchArg(withSpeech ?: withAuth ?: withSearch ?: withPhone ?: selected ?: arg) else null
++                if (withReading != null) readingPending = false
++                argv += expand(withReading ?: withSpeech ?: withAuth ?: withSearch ?: withPhone ?: selected ?: arg)
+             }
+         }
+         check(!safe || profileSelected) { "safe mode: this runtime's launch command has no `dsh web` to replace" }
+--- a/java/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
+@@ -110,16 +110,22 @@
+                     }
+                 }
+             }
+-            ACTION_START, null -> if (controller.prepareServiceStart(recreated = intent == null)) {
++            ACTION_START, null -> {
++                // Every startForegroundService request must be promoted, even when a stop,
++                // reset or install made its engine start stale before this command arrived.
+                 ensureChannel(this)
+-                val notification = buildNotification(this, controller)
+-                foreground(notification)
+-                running = true
+-                protection.attach(this)
+-                acquireWakeLock()
+-                registerNetworkCallback(controller)
+-                logBackgroundPolicy(controller)
+-                controller.startProcess()
++                foreground(if (installSink != null) buildInstallNotification(this, installUpgrade, installPercent)
++                    else buildNotification(this, controller))
++                if (controller.prepareServiceStart(recreated = intent == null)) {
++                    running = true
++                    protection.attach(this)
++                    acquireWakeLock()
++                    registerNetworkCallback(controller)
++                    logBackgroundPolicy(controller)
++                    controller.startProcess()
++                } else if (!running && installSink == null) {
++                    stopForegroundCompat()
++                }
+             }
+         }
+         // A newer accepted command may still be waiting for onStartCommand, including a no-op stop.
+@@ -358,7 +364,7 @@
+ 
+         private fun buildNotification(context: Context, controller: RuntimeController): Notification {
+             val text = when (controller.phase) {
+-                RuntimeController.Phase.STARTING -> if (controller.safeRun) AppStrings.get(context, R.string.service_starting_safe) else AppStrings.get(context, R.string.service_starting)
++                RuntimeController.Phase.STARTING -> if (controller.safeRun) AppStrings.get(context, R.string.service_starting_safe) else AppStrings.get(context, R.string.dsh_service_starting)
+                 RuntimeController.Phase.RUNNING -> if (controller.safeRun) AppStrings.get(context, R.string.service_running_safe) else AppStrings.get(context, R.string.service_running)
+                 RuntimeController.Phase.STOPPING -> AppStrings.get(context, R.string.service_stopping)
+                 else -> AppStrings.get(context, R.string.service_title)
+@@ -398,7 +404,7 @@
+                 .setContentText(phoneLine ?: voice ?: text)
+                 .setOngoing(true)
+                 .setContentIntent(open)
+-                .addAction(Notification.Action.Builder(null, PhoneNotificationMarker.label(AppStrings.get(context, R.string.service_stop)), stop).build())
++                .addAction(Notification.Action.Builder(null, PhoneNotificationMarker.label(AppStrings.get(context, R.string.dsh_service_stop)), stop).build())
+                 .build()
+         }
+     }
+--- /dev/null
++++ b/java/io/github/ccch1mneyyy/dsh_app/runtime/LegadoMcpGuest.kt
+@@ -0,0 +1,140 @@
++package io.github.ccch1mneyyy.dsh_app.runtime
++
++import android.content.Context
++import android.system.Os
++import android.system.OsConstants
++import org.json.JSONObject
++import java.io.File
++import java.io.IOException
++import java.nio.file.Files
++import java.nio.file.LinkOption
++
++/**
++ * The reading half of this app, made visible to the agent.
++ *
++ * Legado's MCP server (bookshelf / chapter list / chapter text / current reading context /
++ * rewrite & revert / book sources / full app control) listens on the phone loopback. PRoot does
++ * not isolate the network, so the engine can reach it at 127.0.0.1. Registering it with DSH's
++ * built-in `dsh-mcp-client` makes every tool a first-class agent tool named `mcp__legado__*`:
++ * a new user opens "AI 助手" and simply asks about the chapter they are reading, with no manual
++ * MCP setup, no port numbers and no knowledge that two codebases exist.
++ *
++ * The overlay is written at every engine start (no rootfs rebuild) and passed with --patch on
++ * normal launches only, never in safe mode, and only when the file is in place. The port follows
++ * the host app's own `mcpPort` preference. The app-owned bridge reloads its endpoint after the
++ * reading service changes its port or credentials, replacing just the MCP plugin instance.
++ * A failed connection leaves DSH running with the rest of its tools intact.
++ *
++ * Tool restriction is DSH's own job (its preset / permission picker in the chat UI); this
++ * overlay only contributes Legado's tools and never touches the agent's preset declarations.
++ */
++object LegadoMcpGuest {
++    const val PATCH = "/opt/dsh-app/legado/reading.patch.yml"
++    const val CLIENT = "/opt/dsh-app/legado/reading-client.mjs"
++    const val ENDPOINT = "/opt/dsh-app/legado/reading.endpoint.json"
++
++    /** Implemented by the reading host; keeps its service and credential policy in one place. */
++    interface Host {
++        fun prepareReadingMcp(): Endpoint
++    }
++
++    /** Printable ASCII survives Node Fetch, Android HTTP clients and browser header encoding alike. */
++    fun isValidToken(token: String): Boolean = token.isNotBlank() && token.all { it in ' '..'~' }
++
++    data class Endpoint(val port: Int, val token: String?) {
++        init {
++            require(port in 1024..65530) { "invalid reading MCP port" }
++            require(token == null || isValidToken(token)) {
++                "invalid reading MCP header value"
++            }
++        }
++    }
++
++    private const val WEB_PATCH_ARG = "--patch /etc/dsh-app/dsh-web.patch.yml"
++    private const val DSH_WEB = "/usr/local/bin/dsh web"
++
++    internal fun patchYaml() = """# dsh-app: reading tools, rewritten at every engine start (edits do not survive).
++# The bridge reloads the app-private endpoint when the reading service changes configuration.
++- insert:
++    - id: mcp-legado-reading
++      name: '$CLIENT'
++      config:
++        toolCallTimeoutMs: 120000
++        failOnStartupError: false
++        reconnect:
++          enabled: true
++          maxAttempts: 20
++"""
++
++    /** The launch shell command with the overlay after the app's own one; null on a non-web launch. */
++    fun launchArg(arg: String): String? {
++        val web = arg.indexOf("$DSH_WEB ")
++        if (web < 0 || arg.indexOf("$DSH_WEB ", web + 1) >= 0 || arg.contains("--profile")) return null
++        val patch = arg.indexOf(WEB_PATCH_ARG, web)
++        val at = if (patch >= 0 && arg.indexOf(WEB_PATCH_ARG, patch + 1) < 0) patch + WEB_PATCH_ARG.length else web + DSH_WEB.length
++        return arg.substring(0, at) + " --patch $PATCH" + arg.substring(at)
++    }
++
++    fun file(rootfs: File) = File(rootfs, PATCH.removePrefix("/"))
++
++    /** Writes the overlay; false when it could not be written, so this launch leaves it out. */
++    @Synchronized
++    fun writeFiles(context: Context, rootfs: File): Boolean {
++        val target = file(rootfs)
++        return try {
++            val dir = target.parentFile ?: throw IOException("no parent for ${target.path}")
++            if (!dir.isDirectory && !dir.mkdirs()) throw IOException("could not create ${dir.path}")
++            val host = context.applicationContext as? Host
++                ?: throw IOException("reading MCP host is not configured")
++            val endpoint = host.prepareReadingMcp()
++            context.assets.open("legado/reading-client.mjs").use { source ->
++                writeIfChanged(File(rootfs, CLIENT.removePrefix("/")), source.readBytes())
++            }
++            writeEndpoint(rootfs, endpoint)
++            writeIfChanged(target, patchYaml().toByteArray(Charsets.UTF_8))
++            true
++        } catch (_: Exception) {
++            target.delete()
++            false
++        }
++    }
++
++    /** Refresh a configured engine's connection without stopping its conversations or other tools. */
++    @Synchronized
++    fun refreshEndpoint(context: Context, endpoint: Endpoint): Boolean {
++        val rootfs = File(context.filesDir, "runtime/rootfs")
++        if (!file(rootfs).isFile) return true // No configured engine yet; writeFiles seeds its first launch.
++        return try {
++            writeEndpoint(rootfs, endpoint)
++            true
++        } catch (_: Exception) {
++            false
++        }
++    }
++
++    private fun writeEndpoint(rootfs: File, endpoint: Endpoint) {
++        val json = JSONObject().put("port", endpoint.port).put("token", endpoint.token ?: JSONObject.NULL)
++        writeIfChanged(File(rootfs, ENDPOINT.removePrefix("/")), json.toString().toByteArray(Charsets.UTF_8))
++    }
++
++    private fun restrictAccess(file: File) {
++        // One chmod applies exactly 0600 without briefly removing the owner's read access.
++        Os.chmod(file.path, OsConstants.S_IRUSR or OsConstants.S_IWUSR)
++    }
++
++    /** Sibling temp file renamed over [target]; only a regular file is compared (never a link). */
++    private fun writeIfChanged(target: File, bytes: ByteArray) {
++        if (Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS) && target.readBytes().contentEquals(bytes)) {
++            restrictAccess(target)
++            return
++        }
++        val tmp = File(target.parentFile, ".${target.name}.dsh-app-${System.nanoTime()}.tmp")
++        try {
++            tmp.writeBytes(bytes)
++            restrictAccess(tmp)
++            if (!tmp.renameTo(target)) throw IOException("could not replace ${target.path}")
++        } finally {
++            if (tmp.exists()) tmp.delete()
++        }
++    }
++}
+--- a/java/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt
+@@ -261,9 +261,22 @@
+         return if (active) runSafe else safeState == SafeState.ON
+     }
+ 
++    // Every caller waits for activation; joining an extraction is not successful installation.
++    private val installWaiters = mutableListOf<(Throwable?) -> Unit>()
++
++    @Synchronized private fun finishInstall(next: Phase, failure: Throwable?) {
++        setPhase(next)
++        val callbacks = installWaiters.toList()
++        installWaiters.clear()
++        callbacks.forEach { callback -> main.post { callback(failure) } }
++    }
++
+     /** [dropKept]: give up what a reset kept but cannot be put back (see [KeepFailed]). */
+     @Synchronized fun install(dropKept: Boolean = false, onDone: (Throwable?) -> Unit) {
+-        if (phase == Phase.INSTALLING) return onDone(null)
++        if (phase == Phase.INSTALLING) {
++            installWaiters += onDone
++            return
++        }
+         val current = runCatching { installer.isCurrent() }.getOrElse { return onDone(it) }
+         if (current && phase != Phase.ERROR && !resetting) {
+             if (phase == Phase.NOT_INSTALLED) setPhase(Phase.INSTALLED)
+@@ -272,6 +285,7 @@
+         if (process != null || resetting || phase in setOf(Phase.STARTING, Phase.RUNNING, Phase.STOPPING)) {
+             return onDone(RuntimeUpgradeBlocked("running"))
+         }
++        installWaiters += onDone
+         setPhase(Phase.INSTALLING)
+         worker.execute {
+             try {
+@@ -291,13 +305,11 @@
+                 strikes = 0
+                 failure = null
+                 prefs.edit().putInt(K_STRIKES, 0).remove(K_FAILURE).apply()
+-                setPhase(Phase.INSTALLED)
+-                main.post { onDone(null) }
++                finishInstall(Phase.INSTALLED, null)
+             } catch (e: Throwable) {
+                 error = "install failed: ${e.message}"
+                 log("[dsh-app] ${error}", "system")
+-                setPhase(Phase.ERROR)
+-                main.post { onDone(e) }
++                finishInstall(Phase.ERROR, e)
+             }
+         }
+     }
+@@ -343,6 +355,18 @@
+         pendingPhoneStorage = options.phoneStorage
+         pendingVisualReplies = options.visualReplies
+         return true
++    }
++
++    /** Web requests run on HTTP workers; service startup retains the current runtime choices. */
++    fun startFromWeb() {
++        main.post {
++            try {
++                start(pendingEnv, pendingPhoneStorage, visualReplies = pendingVisualReplies)
++            } catch (e: Exception) {
++                publishStartupFailure(e.message ?: e.javaClass.simpleName, ownerReleased = true)
++                log("[dsh-app] Web startup failed: $error", "system")
++            }
++        }
+     }
+ 
+     internal fun canRecreateService(): Boolean = serviceRecovery.canRecreate && !resetting &&
+@@ -616,6 +640,12 @@
+                 if (!safe && !speechOverlay) {
+                     log("[dsh-app] voice input overlay not written; the voice model keeps DSH's defaults", "system")
+                 }
++                // Reading tools: register Legado's MCP endpoint with the engine, so the agent can
++                // see the reader's book and chapter without any manual setup.
++                val readingOverlay = !safe && LegadoMcpGuest.writeFiles(app, installer.rootfs)
++                if (!safe && !readingOverlay) {
++                    log("[dsh-app] reading tools overlay not written; the agent cannot see books this launch", "system")
++                }
+                 if (pendingPhoneStorage && !storage) log("[dsh-app] phone storage requested but permission not granted", "system")
+                 val env = LinkedHashMap<String, String>()
+                 env["TZ"] = java.util.TimeZone.getDefault().id
+@@ -680,7 +710,7 @@
+                 timeline.spawned()
+                 val direct = directEngine()
+                 val tawc = tawcEngine()
+-                p.start(env, if (storage) PhoneStorage.binds() else emptyList(), safe, phone, direct.requested, direct.failed, searchOverlay, authOverlay, speechOverlay,
++                p.start(env, if (storage) PhoneStorage.binds() else emptyList(), safe, phone, direct.requested, direct.failed, searchOverlay, authOverlay, speechOverlay, readingOverlay,
+                     tawcEngine = tawc.saved == true, tawcFailed = tawc.failed) { actualDirect ->
+                     // SafeMode.prepare writes its own briefing; leave the original home untouched.
+                     if (!safe) GuestSetup.writeAgentsMd(
+--- /dev/null
++++ b/java/io/github/ccch1mneyyy/dsh_app/shortcuts/SharedShortcuts.kt
+@@ -0,0 +1,71 @@
++package io.github.ccch1mneyyy.dsh_app.shortcuts
++
++import android.content.ComponentName
++import android.content.Context
++import android.content.pm.ShortcutInfo
++import android.content.pm.ShortcutManager
++
++/** Reading and DSH share one package's shortcut quota, including when either starts first. */
++object SharedShortcuts {
++    interface Host {
++        fun launcherEntry(): ComponentName
++    }
++
++    private val readingIds = setOf("lastRead", "readAloud", "bookshelf")
++
++    /** Resolve the enabled reading entry for this build's actual applicationId. */
++    fun entry(context: Context): ComponentName? =
++        (context.applicationContext as? Host)?.launcherEntry()
++            ?: context.packageManager.getLaunchIntentForPackage(context.packageName)?.component
++
++    @Synchronized
++    fun publishReading(context: Context, shortcuts: List<ShortcutInfo>): Boolean {
++        require(shortcuts.all { it.id in readingIds })
++        val manager = context.getSystemService(ShortcutManager::class.java) ?: return false
++        val entry = entry(context) ?: return false
++        val current = manager.dynamicShortcuts
++        val unrelated = current.count { it.activity == entry && it.id !in readingIds && !isConversation(it) }
++        val available = (manager.maxShortcutCountPerActivity - staticCount(manager, entry) - unrelated).coerceAtLeast(0)
++        val desired = shortcuts.take(available)
++        val conversations = current.filter { it.activity == entry && isConversation(it) }.sortedBy { it.rank }
++        val stale = conversations.drop((available - desired.size).coerceAtLeast(0)).map { it.id } +
++            current.filter { it.id in readingIds && it.id !in desired.map { item -> item.id } }.map { it.id }
++        if (stale.isNotEmpty()) manager.removeDynamicShortcuts(stale)
++        return desired.isEmpty() || manager.addDynamicShortcuts(desired)
++    }
++
++    @Synchronized
++    fun publishConversations(context: Context, shortcuts: List<ShortcutInfo>): Boolean {
++        require(shortcuts.all(::isConversation))
++        val manager = context.getSystemService(ShortcutManager::class.java) ?: return false
++        val entry = entry(context) ?: return false
++        val current = manager.dynamicShortcuts
++        val unrelated = current.count { it.activity == entry && it.id !in readingIds && !isConversation(it) }
++        // Reserve the reading entries even if its provider has not published them yet.
++        val available = (manager.maxShortcutCountPerActivity - staticCount(manager, entry) - unrelated - readingIds.size)
++            .coerceIn(0, ShortcutsPlugin.MAX_RECENT)
++        val desired = shortcuts.take(available)
++        val ids = desired.map { it.id }.toSet()
++        val stale = current.filter { isConversation(it) && it.id !in ids }.map { it.id }
++        if (stale.isNotEmpty()) manager.removeDynamicShortcuts(stale)
++        return desired.isEmpty() || manager.addDynamicShortcuts(desired)
++    }
++
++    /** Move dynamic and pinned entries before disabling their old launcher activity. */
++    @Synchronized
++    fun rebind(context: Context, entry: ComponentName): Boolean {
++        require(entry.packageName == context.packageName)
++        val manager = context.getSystemService(ShortcutManager::class.java) ?: return false
++        val shortcuts = (manager.dynamicShortcuts + manager.pinnedShortcuts)
++            .distinctBy { it.id }
++            .filter { it.activity != entry && (it.id in readingIds || isConversation(it)) }
++            .map { ShortcutInfo.Builder(context, it.id).setActivity(entry).build() }
++        // updateShortcuts leaves the stored icon, intent stack and labels untouched.
++        return shortcuts.isEmpty() || manager.updateShortcuts(shortcuts)
++    }
++
++    private fun isConversation(shortcut: ShortcutInfo) = shortcut.id.startsWith(ShortcutsPlugin.RECENT_PREFIX)
++
++    private fun staticCount(manager: ShortcutManager, entry: ComponentName) =
++        manager.manifestShortcuts.count { it.activity == entry }
++}
+--- a/java/io/github/ccch1mneyyy/dsh_app/shortcuts/ShortcutsPlugin.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/shortcuts/ShortcutsPlugin.kt
+@@ -34,9 +34,9 @@
+  *   (newest first, at most [MAX_RECENT]; an empty list clears them). Pinned copies of a
+  *   conversation that is still recent are retitled with it.
+  *
+- * The two static shortcuts (新对话, 语音输入) are res/xml/shortcuts.xml, on every launcher alias.
+- * The recent ones belong to the alias that is the launcher entry now ([LauncherIconPlugin.entry]);
+- * a new 桌面图标 moves them over ([rebind]) — the system drops shortcuts of a disabled entry.
++ * Reading owns this package's launcher entry and its three reading actions. Recent conversations
++ * attach to that enabled entry ([LauncherIconPlugin.entry]) and share its quota via [SharedShortcuts].
++ * A launcher change must move them over ([rebind]) before the old entry is disabled.
+  */
+ class ShortcutsPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler, PluginRegistry.NewIntentListener {
+ 
+@@ -85,12 +85,10 @@
+ 
+     private class Recent(val sessionId: String, val title: String, val host: String?)
+ 
+-    private fun publish(recents: List<Recent>): Boolean {
+-        val manager = context.getSystemService(ShortcutManager::class.java) ?: return false
+-        return try {
+-            val room = (manager.maxShortcutCountPerActivity - STATIC_SHORTCUTS).coerceIn(0, MAX_RECENT)
+-            val entry = LauncherIconPlugin.entry(context)
+-            val shortcuts = recents.take(room).mapIndexed { rank, recent ->
++    private fun publish(recents: List<Recent>): Boolean = synchronized(SharedShortcuts) {
++        try {
++            val entry = LauncherIconPlugin.entry(context) ?: return false
++            val shortcuts = recents.take(MAX_RECENT).mapIndexed { rank, recent ->
+                 chat(
+                     context,
+                     RECENT_PREFIX + recent.sessionId,
+@@ -101,14 +99,9 @@
+                     entry,
+                 )
+             }
+-            if (shortcuts.isEmpty()) {
+-                manager.removeAllDynamicShortcuts()
+-                true
+-            } else {
+-                // Rate-limited while the app is in the background: false, and the next change
+-                // made in the foreground catches up.
+-                manager.setDynamicShortcuts(shortcuts)
+-            }
++            // Publishing or clearing conversations must retain reading's entries and icons.
++            // Rate limiting returns false; the next foreground publication retries.
++            SharedShortcuts.publishConversations(context, shortcuts)
+         } catch (_: Exception) {
+             false
+         }
+@@ -204,7 +197,6 @@
+         const val RECENT_PREFIX = "chat:"
+ 
+         /** 新对话 and 语音输入 in res/xml/shortcuts.xml. */
+-        private const val STATIC_SHORTCUTS = 2
+ 
+         /** Per process, never leaves it: proves an entry came through [EntryActivity]. */
+         val token: String by lazy { UUID.randomUUID().toString() }
+@@ -241,14 +233,14 @@
+         fun rebind(context: Context, entry: ComponentName): Boolean {
+             val manager = context.getSystemService(ShortcutManager::class.java) ?: return false
+             return try {
+-                val current = manager.dynamicShortcuts
++                val current = manager.dynamicShortcuts.filter { it.id.startsWith(RECENT_PREFIX) }
+                 if (current.isEmpty()) return true
+                 val moved = current.sortedBy { it.rank }.mapNotNull { old ->
+                     val intent = old.intent ?: return@mapNotNull null
+                     val short = old.shortLabel ?: return@mapNotNull null
+                     chat(context, old.id, short, old.longLabel, intent, old.rank, entry)
+                 }
+-                manager.setDynamicShortcuts(moved)
++                manager.addDynamicShortcuts(moved)
+             } catch (_: Exception) {
+                 false
+             }
+--- /dev/null
++++ b/java/io/github/ccch1mneyyy/dsh_app/ui/OverlayWidgetContext.kt
+@@ -0,0 +1,9 @@
++package io.github.ccch1mneyyy.dsh_app.ui
++
++import android.content.Context
++import androidx.appcompat.view.ContextThemeWrapper
++import io.github.ccch1mneyyy.dsh_app.R
++
++/** Overlay windows also run from services without an AppCompat activity theme. */
++internal fun overlayWidgetContext(context: Context): Context =
++    ContextThemeWrapper(context, R.style.DshOverlayWidgets)
+--- a/java/io/github/ccch1mneyyy/dsh_app/update/privileged/PrivilegedSelfUpdater.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/update/privileged/PrivilegedSelfUpdater.kt
+@@ -194,12 +194,12 @@
+         val file = File(directory, UUID.randomUUID().toString() + ".apk")
+         try {
+             // Android streams constructed from a FileDescriptor do not own it.
+-            val fd = Os.open(source.path, OsConstants.O_RDONLY or OsConstants.O_CLOEXEC or OsConstants.O_NOFOLLOW, 0)
++            val fd = Os.open(source.path, OsConstants.O_RDONLY or SelfUpdateFileFlags.closeOnExec or OsConstants.O_NOFOLLOW, 0)
+             val size = try {
+                 FileInputStream(fd).use { input ->
+                     val stat = Os.fstat(fd)
+                     if (!OsConstants.S_ISREG(stat.st_mode)) throw SelfUpdateException("invalidPath")
+-                    val outFd = Os.open(file.path, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_CLOEXEC, 384)
++                    val outFd = Os.open(file.path, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or SelfUpdateFileFlags.closeOnExec, 384)
+                     try {
+                         FileOutputStream(outFd).use { output ->
+                             SelfUpdatePolicy.copyVerified(input, output, stat.st_size, digest)
+--- a/java/io/github/ccch1mneyyy/dsh_app/update/privileged/SelfUpdateApks.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/update/privileged/SelfUpdateApks.kt
+@@ -52,7 +52,7 @@
+         val current: Set<String>
+         val history: Set<String>
+         val signing = if (Build.VERSION.SDK_INT >= 28) info.signingInfo else null
+-        if (signing != null) {
++        if (Build.VERSION.SDK_INT >= 28 && signing != null) {
+             current = signing.apkContentsSigners.orEmpty().map { fingerprint(it.toByteArray()) }.toSet()
+             history = if (signing.hasMultipleSigners()) current
+                 else signing.signingCertificateHistory.orEmpty().map { fingerprint(it.toByteArray()) }.toSet() + current
+--- /dev/null
++++ b/java/io/github/ccch1mneyyy/dsh_app/update/privileged/SelfUpdateFileFlags.kt
+@@ -0,0 +1,12 @@
++package io.github.ccch1mneyyy.dsh_app.update.privileged
++
++import android.os.Build
++import android.system.OsConstants
++
++/** Keep descriptors out of child processes, including on Android 8.0. */
++internal object SelfUpdateFileFlags {
++    // Android's Linux ABI has always defined O_CLOEXEC as octal 02000000.
++    // The Java OsConstants field was only exposed in API 27.
++    val closeOnExec: Int
++        get() = if (Build.VERSION.SDK_INT >= 27) OsConstants.O_CLOEXEC else 0x80000
++}
+--- a/java/io/github/ccch1mneyyy/dsh_app/update/privileged/SelfUpdateInstallerService.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/update/privileged/SelfUpdateInstallerService.kt
+@@ -188,7 +188,7 @@
+         val file = File(directory, "base.apk")
+         try {
+             // FileOutputStream(fd) leaves this caller-owned descriptor open on Android.
+-            val fd = Os.open(file.path, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_CLOEXEC, 384)
++            val fd = Os.open(file.path, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or SelfUpdateFileFlags.closeOnExec, 384)
+             try {
+                 ParcelFileDescriptor.AutoCloseInputStream(apk).use { input ->
+                     FileOutputStream(fd).use { output ->
+--- a/java/io/github/ccch1mneyyy/dsh_app/update/privileged/SelfUpdatePolicy.kt
++++ b/java/io/github/ccch1mneyyy/dsh_app/update/privileged/SelfUpdatePolicy.kt
+@@ -28,7 +28,7 @@
+ 
+ /** This is an installer capability, not a shell command API. */
+ internal object SelfUpdatePolicy {
+-    const val PACKAGE = BuildConfig.APPLICATION_ID
++    const val PACKAGE = BuildConfig.HOST_APPLICATION_ID
+     const val REVISION = "dsh-self-update-1"
+     const val TAG = "dsh_self_update_v1"
+     const val MAX_APK_BYTES = 2L * 1024 * 1024 * 1024
+--- /dev/null
++++ b/res/mipmap-anydpi-v26/dsh_ic_launcher.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Keep DSH's mist artwork distinct from the reading host's ic_launcher. -->
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@drawable/ic_launcher_background" />
++    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
++    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
++</adaptive-icon>
+--- a/res/values-v31/styles.xml
++++ b/res/values-v31/styles.xml
+@@ -33,7 +33,7 @@
+     <!-- Android 13+ (SplashScreen.setSplashScreenTheme, launch/LaunchThemes.kt): the splash of
+          the next launches. Each 桌面图标's own icon, the same one its activity-alias names. -->
+     <style name="LaunchTheme.Mist">
+-        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
++        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/dsh_ic_launcher</item>
+     </style>
+     <style name="LaunchTheme.Night">
+         <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_night</item>
+--- a/res/values-zh/i18n_strings.xml
++++ b/res/values-zh/i18n_strings.xml
+@@ -298,13 +298,13 @@
+     <string name="service_channel">本地 DSH 引擎</string>
+     <string name="service_channel_description">本地 DeepSeek Harness 运行时的运行状态</string>
+     <string name="service_starting_safe">正在以安全模式启动本地 DSH…</string>
+-    <string name="service_starting">正在启动本地 DSH…</string>
++    <string name="dsh_service_starting">正在启动本地 DSH…</string>
+     <string name="service_running_safe">本地 DSH 安全模式运行中（插件未加载）</string>
+     <string name="service_running">本地 DSH 运行中</string>
+     <string name="service_stopping">正在停止…</string>
+     <string name="service_title">本地 DSH</string>
+     <string name="service_stop_phone">停止手机操控</string>
+-    <string name="service_stop">停止引擎</string>
++    <string name="dsh_service_stop">停止引擎</string>
+     <string name="service_package_checksum_failed">运行时包校验失败（sha256 不匹配），请重新安装 App</string>
+     <string name="service_storage_insufficient">存储空间不足：需要约 %1$s MB，当前可用 %2$s MB</string>
+     <!-- voice call -->
+--- /dev/null
++++ b/res/values-zh/phone_gate_cleanup_strings.xml
+@@ -0,0 +1,7 @@
++<?xml version='1.0' encoding='utf-8'?>
++<resources>
++    <string name="background_gate_retest">上次设置探针需要重新检查。清理完成后，请再次明确选择通道进行测试。</string>
++    <string name="background_gate_cleanup_pending">上次探针的清理尚未确认，新后台资源仍被阻止。只能重试原探针的清理。</string>
++    <string name="background_gate_peer_unsupported">此通道不提供所需的严格探针与清理回执。请明确更新或重连；没有发送旧版探针。</string>
++    <string name="background_gate_cleanup_stale">此清理请求已不对应当前待清理探针，请刷新状态。</string>
++</resources>
+\ No newline at end of file
+--- /dev/null
++++ b/res/values-zh/phone_resource_recovery_strings.xml
+@@ -0,0 +1,4 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="background_resource_recovery_pending">旧后台资源或资源记录尚未核验，请先处理后台资源恢复，再开始新的手机任务。</string>
++</resources>
+--- a/res/values/i18n_strings.xml
++++ b/res/values/i18n_strings.xml
+@@ -305,13 +305,13 @@
+     <string name="service_channel">Local DSH engine</string>
+     <string name="service_channel_description">Status of the local DeepSeek Harness runtime</string>
+     <string name="service_starting_safe">Starting local DSH in Safe mode…</string>
+-    <string name="service_starting">Starting local DSH…</string>
++    <string name="dsh_service_starting">Starting local DSH…</string>
+     <string name="service_running_safe">Local DSH in Safe mode (plugins off)</string>
+     <string name="service_running">Local DSH is running</string>
+     <string name="service_stopping">Stopping…</string>
+     <string name="service_title">Local DSH</string>
+     <string name="service_stop_phone">Stop phone control</string>
+-    <string name="service_stop">Stop engine</string>
++    <string name="dsh_service_stop">Stop engine</string>
+     <string name="service_package_checksum_failed">Runtime verification failed (SHA-256 mismatch). Reinstall the app</string>
+     <string name="service_storage_insufficient">Not enough storage: about %1$s MB needed, %2$s MB available</string>
+     <!-- voice call -->
+--- /dev/null
++++ b/res/values/phone_gate_cleanup_strings.xml
+@@ -0,0 +1,7 @@
++<?xml version='1.0' encoding='utf-8'?>
++<resources>
++    <string name="background_gate_retest">The previous settings probe needs a fresh check. Choose the channel again explicitly after cleanup.</string>
++    <string name="background_gate_cleanup_pending">The previous probe cleanup is not confirmed. New background resources remain blocked; retry cleanup of the original probe only.</string>
++    <string name="background_gate_peer_unsupported">This channel does not provide the required strict probe and cleanup receipts. Update or reconnect it explicitly; no legacy probe was sent.</string>
++    <string name="background_gate_cleanup_stale">This cleanup request no longer identifies the current pending probe. Refresh the status.</string>
++</resources>
+\ No newline at end of file
+--- /dev/null
++++ b/res/values/phone_resource_recovery_strings.xml
+@@ -0,0 +1,4 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="background_resource_recovery_pending">Old background resources or their records are not yet verified. Open background resource recovery before starting a new phone task.</string>
++</resources>
+--- a/res/values/styles.xml
++++ b/res/values/styles.xml
+@@ -27,4 +27,5 @@
+         <item name="android:enforceNavigationBarContrast" tools:targetApi="29">false</item>
+         <item name="android:windowBackground">@color/launch_background_top</item>
+     </style>
++    <style name="DshOverlayWidgets" parent="Theme.AppCompat.DayNight.NoActionBar" />
+ </resources>
+--- a/res/xml/network_security_config.xml
++++ /dev/null
+@@ -1,8 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<!-- Cleartext only for the local DSH server on loopback; everything else stays HTTPS-only. -->
+-<network-security-config>
+-    <domain-config cleartextTrafficPermitted="true">
+-        <domain includeSubdomains="false">127.0.0.1</domain>
+-        <domain includeSubdomains="false">localhost</domain>
+-    </domain-config>
+-</network-security-config>

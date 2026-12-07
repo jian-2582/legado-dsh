@@ -1,0 +1,1002 @@
+// Real SQLite owner, production usage SDK, and a loopback HTTP transport.
+// Responses are protocol fixtures; no model, vendor bill or full engine runs.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:developer' show NativeRuntime, reachabilityBarrier;
+import 'dart:io';
+
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:dsh_app/companion/companion_local.dart';
+import 'package:dsh_app/companion/companion_memory.dart';
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+const _at = 1795260000123;
+const _host = 'local:test-owner';
+
+class _Store extends CompanionMemoryStore {
+  _Store(super.database, int Function() now) : super(nowMilliseconds: now);
+  final closed = Completer<void>();
+  List<MemoryRow> atClose = [];
+  @override
+  void close() {
+    atClose = requests();
+    super.close();
+    closed.complete();
+  }
+}
+
+class _Fixture {
+  int now = _at;
+  _Fixture({this.path, this.host = _host});
+  final String host;
+  final String? path;
+  late final database = path == null ? sqlite3.openInMemory() : sqlite3.open(path!);
+  late final store = _Store(database, () => now);
+  late final owner = CompanionMemoryOwner(
+    store,
+    CompanionLocal.at(Directory('/unused-usage-owner')),
+    nowMilliseconds: () => now,
+  );
+  late final HttpServer server;
+  late final DshClient client;
+  final queries = <Map<String, String>>[];
+  final methods = <String>[];
+  final started = Completer<void>();
+  int status = 200;
+  bool disposed = false;
+  late Future<Map<String, Object?>> Function(Map<String, String>) answer;
+
+  Future<void> open() async {
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    client = DshClient(DshConnection(Uri.parse('http://127.0.0.1:${server.port}')));
+    server.listen((request) async {
+      methods.add(request.method);
+      final query = Map<String, String>.from(request.uri.queryParameters);
+      queries.add(query);
+      expect(request.uri.path, '/dsh-go/v1/companion/usage');
+      if (!started.isCompleted) started.complete();
+      final response = await answer(query);
+      request.response.statusCode = status;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(jsonEncode(response));
+      await request.response.close();
+    });
+    addTearDown(() async {
+      await server.close(force: true);
+      await client.close();
+      disposeOwner();
+      await store.closed.future;
+    });
+  }
+
+  void disposeOwner() {
+    if (disposed) return;
+    disposed = true;
+    owner.dispose();
+  }
+
+  MemoryRow delivery([String id = 'request']) => store.rememberHostChatDelivery(
+    hostKey: host,
+    instanceId: 'original-instance',
+    sessionId: 'old-session',
+    requestId: id,
+    archiveId: store.archive['id']! as String,
+    controlRevision: store.archive['control_revision']! as int,
+    historyAfterSeq: store.archive['history_after_seq']! as int,
+    observedAt: now,
+  );
+
+  Future<void> pull() => owner.refreshHostChatUsage(client, host);
+}
+
+Map<String, Object?> _snapshot(MemoryRow delivery, {String state = 'settled', int revision = 3}) {
+  final running = state == 'running';
+  return {
+    'v': 1,
+    'instanceId': delivery['instance_id'],
+    'sessionId': delivery['session_id'],
+    'requestId': delivery['request_id'],
+    'binding': {
+      'archiveId': delivery['archive_id'],
+      'controlRevision': delivery['control_revision'],
+      'historyAfterSeq': delivery['history_after_seq'],
+    },
+    'state': state,
+    'complete': !running,
+    'revision': revision,
+    'gaps': [],
+    'observedAdapterCalls': 1,
+    'activeCalls': running ? 1 : 0,
+    'physicalRequests': 1,
+    'receipts': [
+      {
+        'receiptId': 'physical-${delivery['request_id']}',
+        'callId': 'call-${delivery['request_id']}',
+        'revision': revision,
+        'requestIds': [delivery['request_id']],
+        'provider': 'deepseek',
+        'model': 'deepseek-flash',
+        'phase': running ? 'active' : 'finished',
+        'observation': 'fetch-invoked',
+        'dispatched': true,
+        'dispatchAtMs': _at - 1200,
+        'handoffAtMs': _at - 1300,
+        'physicalRequests': 1,
+        'terminal': running ? 'incomplete' : 'complete',
+        'complete': !running,
+        'httpStatus': 200,
+        'errorCode': null,
+        'usage': {
+          'provider': 'deepseek',
+          'model': 'deepseek-flash',
+          'start_usage': {'input_tokens': 90, 'vendor_extra': 7},
+          'final_usage': {'input_tokens': 9, 'cache_read_input_tokens': 4, 'output_tokens': 3, 'vendor_extra': 11},
+          'start_event': 'message_start',
+          'final_event': 'message_delta',
+          'usage_semantics': 'cumulative',
+          'input_uncached': 9,
+          'input_cache_read': 4,
+          'input_cache_write': null,
+          'output_tokens': 3,
+          'stop_reason': running ? null : 'end_turn',
+          'terminal': running ? 'incomplete' : 'complete',
+          'complete': !running,
+          'http_status': 200,
+        },
+      },
+    ],
+  };
+}
+
+Map<String, Object?> _unknown(MemoryRow delivery, {String instance = 'new-instance'}) => {
+  'v': 1,
+  'instanceId': instance,
+  'sessionId': delivery['session_id'],
+  'requestId': delivery['request_id'],
+  'binding': null,
+  'state': 'unknown',
+  'complete': false,
+  'revision': 0,
+  'gaps': [if (instance != delivery['instance_id']) 'instance-changed' else 'missing-root'],
+  'observedAdapterCalls': 0,
+  'activeCalls': 0,
+  'physicalRequests': null,
+  'receipts': [],
+};
+
+void main() {
+  for (final field in ['snapshot', 'checksum', 'observed_at_ms', 'delivery_id', 'invalid JSON', 'invalid shape']) {
+    test('a malformed usage row leaves the next receipt available on cold open: $field', () {
+      final dir = Directory.systemTemp.createTempSync('bad-host-usage-row-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path);
+      final bad = f.delivery('bad'), good = f.delivery('good');
+      for (final row in [bad, good]) {
+        expect(f.store.deferHostChatUsage(
+          archiveId: row['archive_id'] as String,
+          deliveryId: row['id'] as String,
+          snapshot: _snapshot(row),
+          observedAtMs: _at,
+        ), isTrue);
+      }
+      f.store.close();
+      final file = '$path.host-usage.sqlite';
+      final side = sqlite3.open(file);
+      try {
+        if (field == 'invalid JSON' || field == 'invalid shape') {
+          final raw = field == 'invalid JSON' ? '{' : '[]';
+          final sum = sha256.convert(utf8.encode(jsonEncode([bad['archive_id'], bad['id'], raw, _at]))).toString();
+          side.execute('UPDATE observed_host_usage SET snapshot=?,checksum=? WHERE delivery_id=?', [raw, sum, bad['id']]);
+        } else {
+          side.execute("UPDATE observed_host_usage SET $field=x'01' WHERE delivery_id=?", [bad['id']]);
+        }
+      } finally {
+        side.close();
+      }
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at + 1);
+      addTearDown(cold.close);
+      expect(cold.requests().single['delivery_ids'], [good['id']]);
+      expect(cold.pendingHostChatDeliveries(_host).single['id'], bad['id']);
+      expect(cold.retryDeferredHostChatUsage(), isFalse);
+      expect(File(file).existsSync(), isTrue);
+      expect(dir.listSync().where((f) => f.path.contains('.unreadable-')), isEmpty);
+    });
+  }
+
+  test('a permanently unavailable usage write releases the failed delivery and polls the next', () async {
+    final dir = Directory.systemTemp.createTempSync('failed-usage-write-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/archive.sqlite';
+    final f = _Fixture(path: path);
+    final a = f.delivery('a');
+    f.now++;
+    final b = f.delivery('b');
+    final blockedPath = Directory('$path.host-usage.sqlite')..createSync();
+    final lock = sqlite3.open(path);
+    addTearDown(lock.close);
+    f.database.execute('PRAGMA busy_timeout=0');
+    f.answer = (query) async {
+      if (query['requestId'] == 'a') {
+        lock.execute('BEGIN IMMEDIATE');
+        return _snapshot(a);
+      }
+      if (!lock.autocommit) lock.execute('COMMIT');
+      return _snapshot(b);
+    };
+    await f.open();
+    try {
+      await f.pull().timeout(const Duration(seconds: 3));
+      expect(f.queries.map((q) => q['requestId']), ['a', 'b']);
+      expect(f.store.requests().single['delivery_ids'], [b['id']]);
+      expect(f.store.pendingHostChatDeliveries(_host).single['id'], a['id']);
+      f.disposeOwner();
+      await f.store.closed.future.timeout(const Duration(seconds: 2));
+    } finally {
+      if (blockedPath.existsSync()) blockedPath.deleteSync();
+      if (!lock.autocommit) lock.execute('ROLLBACK');
+    }
+  });
+
+  test('two persistently locked usage files eventually release the receipt owner', () async {
+    final dir = Directory.systemTemp.createTempSync('host-usage-busy-owner-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/archive.sqlite';
+    final f = _Fixture(path: path);
+    final delivery = f.delivery();
+    final mainLock = sqlite3.open(path);
+    final sideLock = sqlite3.open('$path.host-usage.sqlite');
+    final firstResponse = Completer<void>();
+    addTearDown(mainLock.close);
+    addTearDown(sideLock.close);
+    f.database.execute('PRAGMA busy_timeout=0');
+    f.answer = (_) async {
+      mainLock.execute('BEGIN IMMEDIATE');
+      sideLock.execute('BEGIN EXCLUSIVE');
+      firstResponse.complete();
+      return _snapshot(delivery);
+    };
+    await f.open();
+    final pull = f.pull();
+    await firstResponse.future;
+    try {
+      f.disposeOwner();
+      await Future.wait([pull, f.store.closed.future]).timeout(const Duration(seconds: 20));
+      expect(f.store.atClose, isEmpty);
+      expect(f.methods, ['GET']);
+    } finally {
+      mainLock.execute('COMMIT');
+      sideLock.execute('COMMIT');
+    }
+  });
+
+  for (final legacy in [false, true]) {
+    test('an unreadable usage journal leaves the remaining Host receipts reachable: legacy $legacy', () async {
+      final dir = Directory.systemTemp.createTempSync('unreadable-usage-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path);
+      final first = f.delivery('first');
+      f.now++;
+      final second = f.delivery('second');
+      // A readable, earlier Host observation behind the unreadable legacy file must still replay.
+      if (legacy) {
+        expect(f.store.deferHostChatUsage(
+          archiveId: first['archive_id'] as String,
+          deliveryId: first['id'] as String,
+          snapshot: _snapshot(first),
+          observedAtMs: _at - 10,
+        ), isTrue);
+      }
+      final broken = File('$path.${legacy ? 'screen' : 'host'}-usage.sqlite');
+      if (legacy) {
+        broken.writeAsBytesSync(List.filled(1024, 0x51));
+      } else {
+        final journal = sqlite3.open(broken.path);
+        journal.execute('CREATE TABLE original_evidence(value TEXT)');
+        journal.close();
+        final bytes = broken.readAsBytesSync()..[100] = 0;
+        broken.writeAsBytesSync(bytes);
+      }
+      final original = broken.readAsBytesSync();
+      final check = sqlite3.open(broken.path);
+      try {
+        expect(() => check.select('SELECT name FROM sqlite_schema'),
+            throwsA(isA<SqliteException>().having((e) => e.resultCode, 'SQLite code',
+                legacy ? SqlError.SQLITE_NOTADB : SqlError.SQLITE_CORRUPT)));
+      } finally {
+        check.close();
+      }
+      f.answer = (query) async => _snapshot(query['requestId'] == 'first' ? first : second);
+      await f.open();
+      try {
+        await f.pull().timeout(const Duration(seconds: 3));
+        expect(f.queries.map((q) => q['requestId']), legacy ? ['second'] : ['first', 'second']);
+        expect(f.store.hostChatDeliveries().map((r) => r['state']), everyElement('settled'));
+        final rows = f.store.requests();
+        expect(rows, hasLength(2));
+        if (legacy) {
+          expect(rows.singleWhere((r) => (r['delivery_ids'] as List).contains(first['id']))['observed_at_ms'], _at - 10);
+        }
+        expect(dir.listSync(recursive: true).whereType<File>().where((file) =>
+            file.path != broken.path && file.lengthSync() == original.length &&
+            orderedEquals(original).matches(file.readAsBytesSync(), {})), hasLength(1));
+        f.disposeOwner();
+        await f.store.closed.future.timeout(const Duration(seconds: 3));
+      } finally {
+        // Let an unfixed owner finish its retry as part of fixture teardown.
+        if (broken.existsSync()) broken.deleteSync();
+      }
+    });
+  }
+
+  for (final locked in [true, false]) {
+    test('settled screen cleanup outlives a journal lock but finishes without a file (locked=$locked)', () async {
+      final folder = await Directory.systemTemp.createTemp('shown-cleanup-');
+      addTearDown(() => folder.delete(recursive: true));
+      final path = '${folder.path}/memory.sqlite';
+      final fixture = _Fixture(path: path);
+      final store = fixture.store, owner = fixture.owner;
+      final line = (
+        id: 'screen::settled', history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+        sessionId: store.lightSessionId, characterId: null, hostKey: null,
+        words: '码头有蓝灯。', saidAtUtc: _at, offsetMinutes: 0, saw: '灯牌', appLabel: '相册',
+      );
+      final writer = sqlite3.open(path)..execute('BEGIN IMMEDIATE');
+      fixture.database.execute('PRAGMA busy_timeout=0');
+      final journalFile = File('$path.screen-usage.sqlite');
+      Database? side;
+      var attempts = 0, delivered = 0;
+      try {
+        await owner.saveShownScreenLine(() {
+          attempts++;
+          store.saveShownScreenOriginal(line);
+          delivered++;
+        }, phoneId: line.id, original: line);
+        expect(delivered, 0);
+        side = sqlite3.open(journalFile.path);
+        expect(side.select('SELECT source_id FROM shown_screen_lines').single['source_id'], line.id);
+        if (locked) {
+          side.execute('BEGIN IMMEDIATE');
+        } else {
+          side.close();
+          side = null;
+          journalFile.deleteSync();
+        }
+        writer.execute('ROLLBACK');
+        owner.flushShownScreenLines(beforeUserMessage: true);
+        expect(delivered, 1);
+        final settledAttempts = attempts;
+        store.deleteMessage(id: line.id, expectedSourceRev: 1);
+        expect(owner.pendingPhoneScreenIds, isEmpty);
+        if (locked) {
+          final elapsed = Stopwatch()..start();
+          owner.flushShownScreenLines(beforeUserMessage: true);
+          elapsed.stop();
+          expect(elapsed.elapsed, lessThan(const Duration(seconds: 1)),
+              reason: 'a cleanup-only retry must return before the ordinary SQLite busy timeout');
+          expect(side!.select('SELECT words FROM shown_screen_lines').single['words'], line.words);
+          side.execute('ROLLBACK');
+        }
+        owner.flushShownScreenLines();
+        if (locked) {
+          expect(side!.select('SELECT * FROM shown_screen_lines'), isEmpty);
+        } else {
+          expect(journalFile.existsSync(), isFalse);
+        }
+        expect(store.messages(), isEmpty);
+        expect([attempts, delivered], [settledAttempts, 1]);
+      } finally {
+        side?.close();
+        writer.close();
+        owner.flushShownScreenLines();
+        fixture.disposeOwner();
+        await store.closed.future.timeout(const Duration(seconds: 5));
+      }
+    });
+  }
+
+  for (final (locked, coldClockShift) in [
+    (false, 0), (true, 0), (false, -86400000), (false, 86400000), (true, -86400000), (true, 86400000),
+  ]) {
+    test('a completed Host usage read survives the original bridge retiring during a phone write lock: $locked, cold clock: $coldClockShift', () async {
+      final dir = Directory.systemTemp.createTempSync('late-host-usage-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final original = _Fixture(path: path);
+      final delivery = original.delivery();
+      final lock = sqlite3.open(path);
+      addTearDown(lock.close);
+      original.database.execute('PRAGMA busy_timeout=0');
+      original.answer = (_) async {
+        if (locked) lock.execute('BEGIN IMMEDIATE');
+        return _snapshot(delivery);
+      };
+      await original.open();
+      await original.pull();
+      expect(original.methods, ['GET']);
+      if (locked) lock.execute('COMMIT');
+      // No more reads from the original instance are possible after this response.
+      original.disposeOwner();
+      await original.store.closed.future;
+      final next = _Fixture(path: path)..now = _at + coldClockShift;
+      next.answer = (_) async => _unknown(delivery);
+      await next.open();
+      await next.pull();
+      final roots = next.store.hostChatDeliveries();
+      expect(roots.map((row) => row['id']), [delivery['id']]);
+      expect(roots.single['state'], 'settled');
+      final row = next.store.requests().single;
+      expect(row['observed_at_ms'], _at);
+      expect(row['host_dispatch_at_ms'], _at - 1200);
+      expect([row['input_uncached'], row['input_cache_read'], row['output_tokens']], [9, 4, 3]);
+      expect((row['raw_usage'] as Map)['start_usage'], {'input_tokens': 90, 'vendor_extra': 7});
+      expect(next.methods, isEmpty);
+    });
+  }
+
+  for (final (laterClockShift, sideBusy) in [
+    (-86400000, false), (86400000, false), (-86400000, true), (86400000, true),
+  ]) {
+    test('a second delivery keeps the first observation of their shared physical receipt: $laterClockShift, journal busy: $sideBusy', () async {
+      final dir = Directory.systemTemp.createTempSync('usage-shared-observation-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path);
+      final first = f.delivery('one');
+      f.now++;
+      final second = f.delivery('two');
+      f.now = _at;
+      Database? journalLock;
+      addTearDown(() => journalLock?.close());
+      final lock = sqlite3.open(path);
+      addTearDown(lock.close);
+      f.database.execute('PRAGMA busy_timeout=0');
+      f.answer = (query) async {
+        final original = query['requestId'] == 'one';
+        if (original) {
+          lock.execute('BEGIN IMMEDIATE');
+        } else {
+          if (sideBusy) {
+            // Lock the database that actually contains the first observation in either version.
+            final heldFile = dir.listSync().whereType<File>().where((f) => f.path.endsWith('.sqlite') && f.path != path)
+                .singleWhere((f) {
+                  final db = sqlite3.open(f.path);
+                  try {
+                    return db.select("SELECT name FROM sqlite_schema WHERE name='observed_host_usage'").isNotEmpty &&
+                        db.select('SELECT 1 FROM observed_host_usage').isNotEmpty;
+                  } finally {
+                    db.close();
+                  }
+                });
+            journalLock = sqlite3.open(heldFile.path)..execute('BEGIN EXCLUSIVE');
+          }
+          lock.execute('COMMIT');
+          f.now = _at + laterClockShift;
+        }
+        final snapshot = _snapshot(original ? first : second);
+        final shared = (snapshot['receipts'] as List).single as Map;
+        shared['receiptId'] = 'shared-physical';
+        shared['callId'] = 'shared-call';
+        shared['requestIds'] = ['one', 'two'];
+        return snapshot;
+      };
+      await f.open();
+      await f.pull();
+      expect(f.queries.map((row) => row['requestId']), ['one', 'two']);
+      journalLock?.execute('COMMIT');
+      f.disposeOwner();
+      await f.store.closed.future;
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at + laterClockShift);
+      addTearDown(cold.close);
+      final row = cold.requests().single;
+      expect(row['delivery_ids'], unorderedEquals([first['id'], second['id']]));
+      expect(row['observed_at_ms'], _at);
+    });
+  }
+
+  for (final matching in [true, false]) {
+    test('a pending Host usage import stores only its original accounting evidence: $matching', () async {
+      final dir = Directory.systemTemp.createTempSync('host-usage-fields-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path), block = sqlite3.open(path);
+      addTearDown(block.close);
+      final delivery = f.delivery();
+      f.database.execute('PRAGMA busy_timeout=0');
+      final data = jsonDecode(jsonEncode(_snapshot(delivery))) as Map<String, Object?>;
+      data['prompt'] = 'unrelated-root-field';
+      final binding = data['binding'] as Map;
+      binding['responseBody'] = 'unrelated-binding-field';
+      if (!matching) binding['archiveId'] = 'a-different-archive';
+      final receipt = (data['receipts'] as List).single as Map;
+      receipt['extra'] = 'unrelated-receipt-field';
+      final usage = receipt['usage'] as Map;
+      usage['extra'] = 'unrelated-usage-field';
+      (usage['start_usage'] as Map)['vendor'] = {'marker': 'original-vendor-start'};
+      (usage['final_usage'] as Map)['vendor'] = {'marker': 'original-vendor-final'};
+      f.answer = (_) async => data;
+      await f.open();
+      block.execute('BEGIN IMMEDIATE');
+      try {
+        await f.pull();
+        final bytes = [
+          for (final file in dir.listSync().whereType<File>())
+            if (file.path != path && (file.path.endsWith('.sqlite') || file.path.endsWith('-wal')))
+              utf8.decode(file.readAsBytesSync(), allowMalformed: true),
+        ].join();
+        expect(bytes.contains('unrelated-'), isFalse);
+        expect(bytes.contains('original-vendor-start'), matching);
+        expect(bytes.contains('original-vendor-final'), matching);
+      } finally {
+        block.execute('COMMIT');
+      }
+      f.disposeOwner();
+      await f.store.closed.future;
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at);
+      addTearDown(cold.close);
+      expect(cold.requests(), hasLength(matching ? 1 : 0));
+      if (matching) {
+        final saved = cold.requests().single['raw_usage'] as Map;
+        expect((saved['final_usage'] as Map)['vendor'], {'marker': 'original-vendor-final'});
+        expect((saved['start_usage'] as Map)['vendor'], {'marker': 'original-vendor-start'});
+      }
+    });
+  }
+
+  for (final shared in [false, true]) {
+    test('a snapshot waiting for two files does not delay the next Host GET: shared $shared', () async {
+      final dir = Directory.systemTemp.createTempSync('host-usage-independent-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path);
+      final a = f.delivery('a');
+      f.now++;
+      final b = f.delivery('b');
+      final mainLock = sqlite3.open(path);
+      final sideLock = sqlite3.open('$path.host-usage.sqlite');
+      addTearDown(mainLock.close);
+      addTearDown(sideLock.close);
+      f.database.execute('PRAGMA busy_timeout=0');
+      final bRead = Completer<void>();
+      f.answer = (query) async {
+        final second = query['requestId'] == 'b';
+        if (second) {
+          f.now = _at - 86400000;
+          bRead.complete();
+        } else {
+          mainLock.execute('BEGIN IMMEDIATE');
+          sideLock.execute('BEGIN EXCLUSIVE');
+        }
+        final data = _snapshot(second ? b : a);
+        if (shared) {
+          final receipt = (data['receipts'] as List).single as Map;
+          receipt['receiptId'] = 'shared';
+          receipt['callId'] = 'shared';
+          receipt['requestIds'] = ['a', 'b'];
+        }
+        return data;
+      };
+      await f.open();
+      final pull = f.pull();
+      try {
+        // Both requests must complete this opportunity, even if the bridge retires while SQLite is held.
+        await bRead.future.timeout(const Duration(seconds: 3));
+        await pull.timeout(const Duration(seconds: 3));
+        expect(f.queries.map((q) => q['requestId']), ['a', 'b']);
+        await f.server.close(force: true);
+        f.disposeOwner();
+        expect(f.store.closed.isCompleted, isFalse);
+      } finally {
+        sideLock.execute('COMMIT');
+        mainLock.execute('COMMIT');
+      }
+      await f.store.closed.future.timeout(const Duration(seconds: 5));
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at);
+      addTearDown(cold.close);
+      final rows = cold.requests();
+      expect(cold.hostChatDeliveries().map((d) => d['state']), everyElement('settled'));
+      if (shared) {
+        expect(rows.single['delivery_ids'], unorderedEquals([a['id'], b['id']]));
+        expect(rows.single['observed_at_ms'], _at + 1);
+      } else {
+        expect(rows, hasLength(2));
+        expect(rows.singleWhere((r) => (r['delivery_ids'] as List).contains(a['id']))['observed_at_ms'], _at + 1);
+        expect(rows.singleWhere((r) => (r['delivery_ids'] as List).contains(b['id']))['observed_at_ms'], _at - 86400000);
+      }
+    });
+  }
+
+  for (final sameArchive in [true, false]) {
+    test('a replacement usage owner respects the first observation for its archive: $sameArchive', () async {
+      final dir = Directory.systemTemp.createTempSync('host-usage-owner-handoff-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final first = _Fixture(path: path);
+      final a = first.delivery('a');
+      first.now++;
+      final b = first.delivery('b');
+      final mainLock = sqlite3.open(path), sideLock = sqlite3.open('$path.host-usage.sqlite');
+      addTearDown(mainLock.close);
+      addTearDown(sideLock.close);
+      first.database.execute('PRAGMA busy_timeout=0');
+      Map<String, Object?> shared(MemoryRow row) {
+        final response = _snapshot(row);
+        final receipt = (response['receipts'] as List).single as Map;
+        receipt['receiptId'] = 'shared';
+        receipt['callId'] = 'one-call';
+        receipt['requestIds'] = ['a', 'b'];
+        return response;
+      }
+      void unlock() {
+        if (!sideLock.autocommit) sideLock.execute('COMMIT');
+        if (!mainLock.autocommit) mainLock.execute('COMMIT');
+      }
+      first.answer = (query) async {
+        if (query['requestId'] == 'a') {
+          mainLock.execute('BEGIN IMMEDIATE');
+          sideLock.execute('BEGIN EXCLUSIVE');
+          return shared(a);
+        }
+        first.status = 404;
+        return {};
+      };
+      await first.open();
+      try {
+        await first.pull();
+        first.disposeOwner();
+        expect(first.store.closed.isCompleted, isFalse);
+        final nextPath = sameArchive ? path : '${dir.path}/other.sqlite';
+        // A new owner of this archive can open and write before the old owner's next local retry.
+        if (sameArchive) unlock();
+        final next = _Fixture(path: nextPath)..now = _at - 86400000;
+        final target = sameArchive ? b : next.delivery('b');
+        next.answer = (query) async {
+          if (query['requestId'] == 'b') {
+            next.status = 200;
+            return shared(target);
+          }
+          next.status = 404;
+          return {};
+        };
+        await next.open();
+        await next.pull();
+        expect(next.queries.map((q) => q['requestId']), contains('b'));
+        next.disposeOwner();
+        if (!sameArchive) {
+          // An unrelated archive must already be able to close while both original files remain locked.
+          await next.store.closed.future.timeout(const Duration(seconds: 2));
+        }
+        unlock();
+        await Future.wait([first.store.closed.future, next.store.closed.future]);
+        final cold = CompanionMemoryStore(sqlite3.open(nextPath), nowMilliseconds: () => _at);
+        addTearDown(cold.close);
+        final saved = cold.requests().single;
+        expect(saved['delivery_ids'], unorderedEquals(sameArchive ? [a['id'], b['id']] : [target['id']]));
+        expect(saved['observed_at_ms'], sameArchive ? _at + 1 : _at - 86400000);
+      } finally {
+        unlock();
+      }
+    });
+  }
+
+  test('two hosts can return the same usage IDs out of order while the phone archive is locked', () async {
+    final dir = Directory.systemTemp.createTempSync('matching-host-receipts-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/archive.sqlite';
+    final first = _Fixture(path: path), second = _Fixture(path: path, host: 'ssh:study');
+    final a = first.delivery(), b = second.delivery();
+    final lock = sqlite3.open(path);
+    addTearDown(lock.close);
+    for (final fixture in [first, second]) {
+      fixture.database.execute('PRAGMA busy_timeout=0');
+    }
+    final allowFirst = Completer<void>();
+    first.answer = (_) async {
+      await allowFirst.future;
+      return _snapshot(a);
+    };
+    second.answer = (_) async {
+      final data = _snapshot(b);
+      final usage = ((data['receipts'] as List).single as Map)['usage'] as Map;
+      usage['output_tokens'] = 17;
+      (usage['final_usage'] as Map)['output_tokens'] = 17;
+      return data;
+    };
+    await first.open();
+    await second.open();
+    lock.execute('BEGIN IMMEDIATE');
+    try {
+      final reading = first.pull();
+      await first.started.future;
+      await second.pull();
+      allowFirst.complete();
+      await reading;
+      expect([first.methods, second.methods], [['GET'], ['GET']]);
+    } finally {
+      if (!allowFirst.isCompleted) allowFirst.complete();
+      lock.execute('COMMIT');
+    }
+    first.disposeOwner();
+    second.disposeOwner();
+    await Future.wait([first.store.closed.future, second.store.closed.future]);
+    for (var reopen = 0; reopen < 2; reopen++) {
+      final store = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at);
+      try {
+        final rows = {for (final row in store.requests()) row['host_key']: row};
+        expect(rows.keys, unorderedEquals([first.host, second.host]));
+        for (final (host, delivery, output) in [(first.host, a, 3), (second.host, b, 17)]) {
+          final row = rows[host]!;
+          expect(row['delivery_ids'], [delivery['id']]);
+          expect([row['instance_id'], row['receipt_id']], ['original-instance', 'physical-request']);
+          expect([row['input_uncached'], row['input_cache_read'], row['output_tokens']], [9, 4, output]);
+          expect(((row['raw_usage'] as Map)['final_usage'] as Map)['output_tokens'], output);
+        }
+      } finally {
+        store.close();
+      }
+    }
+  });
+
+  test('pull uses the saved instance and old Session, retaining nullable raw fields exactly once', () async {
+    final fixture = _Fixture();
+    final saved = fixture.delivery();
+    fixture.answer = (_) async => _snapshot(saved);
+    await fixture.open();
+    await fixture.pull();
+    await fixture.pull();
+    expect(fixture.methods, ['GET']);
+    expect(fixture.queries.single, {
+      'instanceId': 'original-instance',
+      'sessionId': 'old-session',
+      'requestId': 'request',
+    });
+    final receipt = fixture.store.requests().single;
+    expect(receipt['input_uncached'], 9);
+    expect(receipt['input_cache_read'], 4);
+    expect(receipt['input_cache_write'], isNull);
+    expect(receipt['output_tokens'], 3);
+    expect(receipt['estimated_cny'], isNull);
+    expect((receipt['raw_usage'] as Map)['start_usage'], {'input_tokens': 90, 'vendor_extra': 7});
+    expect(((receipt['raw_usage'] as Map)['final_usage'] as Map)['vendor_extra'], 11);
+    expect(fixture.store.pendingHostChatDeliveries(_host), isEmpty);
+  });
+
+  test('same-host readers coalesce and a late receipt stays with its original control binding', () async {
+    final fixture = _Fixture();
+    final saved = fixture.delivery();
+    final release = Completer<void>();
+    fixture.answer = (_) async {
+      await release.future;
+      return _snapshot(saved);
+    };
+    await fixture.open();
+    final first = fixture.pull();
+    await fixture.started.future;
+    final second = fixture.pull();
+    expect(identical(first, second), isTrue);
+    fixture.store.saveManual(
+      const CompanionMemory(id: '11111111-1111-4111-8111-111111111111', text: '新的现况'),
+      expectedRowRev: null,
+      currentValueChange: true,
+      realityKnown: true,
+    );
+    expect(fixture.store.archive['control_revision'], isNot(saved['control_revision']));
+    release.complete();
+    await first;
+    expect(fixture.methods, ['GET']);
+    expect(fixture.store.requests(), hasLength(1));
+    expect(fixture.store.cards().single['text'], '新的现况');
+    expect(fixture.store.hostChatDeliveries().single['control_revision'], saved['control_revision']);
+  });
+
+  test('a refresh during a pending read also settles the newly saved delivery', () async {
+    final fixture = _Fixture();
+    final saved = {'first': fixture.delivery('first')};
+    final release = Completer<void>();
+    fixture.answer = (query) async {
+      final id = query['requestId']!;
+      if (id == 'first') await release.future;
+      return _snapshot(saved[id]!);
+    };
+    await fixture.open();
+    final first = fixture.pull();
+    await fixture.started.future;
+    saved['next'] = fixture.delivery('next');
+    final overlapping = fixture.pull();
+    release.complete();
+    await overlapping;
+
+    expect(identical(first, overlapping), isTrue);
+    expect(fixture.queries.map((query) => query['requestId']), ['first', 'next']);
+    expect(fixture.methods, ['GET', 'GET']);
+    expect(fixture.store.pendingHostChatDeliveries(_host), isEmpty);
+    expect(fixture.store.requests(), hasLength(2));
+  });
+
+  test('unknown after an active receipt keeps evidence and backs off without adopting the new instance', () async {
+    final fixture = _Fixture();
+    final saved = fixture.delivery();
+    fixture.answer = (_) async => _snapshot(saved, state: 'running', revision: 7);
+    await fixture.open();
+    await fixture.pull();
+    fixture.now += 15000;
+    fixture.answer = (_) async => _unknown(saved);
+    await fixture.pull();
+    final row = fixture.store.hostChatDeliveries().single;
+    expect(row['state'], 'unknown');
+    expect(row['snapshot_revision'], 7);
+    expect(row['instance_id'], 'original-instance');
+    expect(row['unknown_instance_id'], 'new-instance');
+    expect(fixture.store.requests().single['output_tokens'], 3);
+    fixture.now += 5 * 60000 - 1;
+    await fixture.pull();
+    expect(fixture.queries, hasLength(2));
+    fixture.now++;
+    await fixture.pull();
+    expect(fixture.queries, hasLength(3));
+    expect(fixture.queries.last['instanceId'], 'original-instance');
+    expect(fixture.methods.every((method) => method == 'GET'), isTrue);
+  });
+
+  test('old route and HTTP failure do not release a delivery or manufacture free usage', () async {
+    final fixture = _Fixture();
+    fixture.delivery();
+    fixture.status = 404;
+    fixture.answer = (_) async => {
+      'error': {'code': 'companion/not-found'},
+    };
+    await fixture.open();
+    await fixture.pull();
+    expect(fixture.store.hostChatDeliveries().single['state'], 'pending');
+    expect(fixture.store.requests(), isEmpty);
+    fixture.now += 299999;
+    await fixture.pull();
+    expect(fixture.queries, hasLength(1));
+    fixture.now++;
+    fixture.status = 503;
+    fixture.answer = (_) async => {
+      'error': {'code': 'companion/usage-unavailable', 'message': 'fixture'},
+    };
+    await fixture.pull();
+    expect(fixture.queries, hasLength(2));
+    expect(fixture.store.hostChatDeliveries().single['state'], 'pending');
+    expect(fixture.store.requests(), isEmpty);
+  });
+
+  test('owner disposal waits for an already issued GET to import before SQLite closes', () async {
+    final fixture = _Fixture();
+    final saved = fixture.delivery();
+    final release = Completer<void>();
+    fixture.answer = (_) async {
+      await release.future;
+      return _snapshot(saved);
+    };
+    await fixture.open();
+    final read = fixture.pull();
+    await fixture.started.future;
+    fixture.disposeOwner();
+    expect(fixture.store.closed.isCompleted, isFalse);
+    release.complete();
+    await read;
+    await fixture.store.closed.future;
+    expect(fixture.store.atClose.single['output_tokens'], 3);
+  });
+
+  test('settled delivery IDs leave the live heap while the owner stays open', () async {
+    final fixture = _Fixture();
+    await fixture.open();
+    for (var i = 0; i < 16; i++) {
+      fixture.delivery('request-$i');
+    }
+    fixture.answer = (query) async {
+      final row = fixture.store.pendingHostChatDeliveries(_host).singleWhere((r) => r['request_id'] == query['requestId']);
+      return query['requestId'] == 'request-0' ? _unknown(row) : _snapshot(row);
+    };
+    await fixture.pull();
+    expect(fixture.queries, hasLength(16));
+    // Keep only the outstanding ID as a positive control. Read the settled
+    // IDs from SQLite after the snapshot, so the test cannot retain them.
+    final outstanding = fixture.store.pendingHostChatDeliveries(_host).single['id']! as String;
+    final goal = reachabilityBarrier + 2;
+    final pressure = <List<int>>[];
+    for (var i = 0; reachabilityBarrier < goal && i < 10000; i++) {
+      pressure.add(List<int>.generate(30000, (n) => n));
+      if (pressure.length > 64) pressure.removeAt(0);
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(reachabilityBarrier, greaterThanOrEqualTo(goal));
+    final directory = Directory.systemTemp.createTempSync('settled-host-usage');
+    try {
+      final file = File('${directory.path}/heap');
+      NativeRuntime.writeHeapSnapshotToFile(file.path);
+      final heap = latin1.decode(await file.readAsBytes());
+      expect(heap.contains(outstanding), isTrue);
+      final settled = fixture.store.hostChatDeliveries().where((row) => row['state'] == 'settled');
+      expect(settled, hasLength(15));
+      expect(settled.map((row) => row['id']! as String).where(heap.contains), isEmpty);
+    } finally {
+      directory.deleteSync(recursive: true);
+    }
+  });
+
+  test('two sessions sharing a request ID keep independent polling deadlines', () async {
+    final fixture = _Fixture();
+    final first = fixture.delivery('shared');
+    final second = fixture.store.rememberHostChatDelivery(
+      hostKey: _host,
+      instanceId: first['instance_id']! as String,
+      sessionId: 'another-session',
+      requestId: 'shared',
+      archiveId: first['archive_id']! as String,
+      controlRevision: first['control_revision']! as int,
+      historyAfterSeq: first['history_after_seq']! as int,
+      observedAt: fixture.now,
+    );
+    var revision = 8;
+    fixture.answer = (q) async {
+      if (q['sessionId'] == second['session_id']) return _unknown(second);
+      return _snapshot(first, state: revision == 8 ? 'running' : 'settled', revision: revision);
+    };
+    await fixture.open();
+    await fixture.pull();
+    // A delayed settled reply at revision six cannot replace revision eight.
+    revision = 6;
+    fixture.now += 15000;
+    await fixture.pull();
+    expect(fixture.store.pendingHostChatDeliveries(_host).map((r) => r['state']), unorderedEquals(['running', 'unknown']));
+    fixture.now += 14999;
+    await fixture.pull();
+    expect(fixture.queries, hasLength(3));
+    revision = 9;
+    fixture.now++;
+    await fixture.pull();
+    expect(fixture.queries, hasLength(4));
+    expect(fixture.store.pendingHostChatDeliveries(_host).single['id'], second['id']);
+    fixture.now = _at + 299999;
+    await fixture.pull();
+    expect(fixture.queries, hasLength(4));
+    fixture.now++;
+    await fixture.pull();
+    expect(fixture.queries, hasLength(5));
+    expect(fixture.queries.last['sessionId'], second['session_id']);
+  });
+
+  test('one opportunity visits every pending delivery', () async {
+    final fixture = _Fixture();
+    final rows = {for (var i = 0; i < 5; i++) 'request-$i': fixture.delivery('request-$i')};
+    fixture.answer = (query) async => _snapshot(rows[query['requestId']]!);
+    await fixture.open();
+    await fixture.pull();
+    expect(fixture.queries, hasLength(5));
+    expect(fixture.store.requests(), hasLength(5));
+    expect(fixture.store.pendingHostChatDeliveries(_host), isEmpty);
+  });
+
+  test('reopening the actual SQLite file retains a pending root without a new model request', () async {
+    final root = Directory.systemTemp.createTempSync('companion-pending-usage');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final first = CompanionMemoryStore(sqlite3.open('${root.path}/memory.sqlite'), nowMilliseconds: () => _at);
+    final saved = first.rememberHostChatDelivery(
+      hostKey: _host,
+      instanceId: 'old',
+      sessionId: 'old-session',
+      requestId: 'unsettled',
+      archiveId: first.archive['id']! as String,
+      controlRevision: 0,
+      historyAfterSeq: 0,
+      observedAt: _at,
+    );
+    first.close();
+    final reopened = CompanionMemoryStore(
+      sqlite3.open('${root.path}/memory.sqlite'),
+      nowMilliseconds: () => _at + 60000,
+    );
+    addTearDown(reopened.close);
+    expect(reopened.pendingHostChatDeliveries(_host).single['id'], saved['id']);
+    expect(reopened.pendingHostChatDeliveries(_host).single['instance_id'], 'old');
+    expect(reopened.requests(), isEmpty);
+  });
+}

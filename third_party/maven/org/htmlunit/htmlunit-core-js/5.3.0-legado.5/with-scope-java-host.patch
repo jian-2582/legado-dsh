@@ -1,0 +1,41 @@
+--- a/org/htmlunit/corejs/javascript/WithScope.java
++++ b/org/htmlunit/corejs/javascript/WithScope.java
+@@ -70,6 +70,10 @@
+ 
+     @Override
+     public Object get(String name, VarScope start) {
++        // Honor Java host exclusions without changing JS object or E4X lookup.
++        if (obj instanceof NativeJavaObject && !ScriptableObject.hasProperty(obj, name)) {
++            return NOT_FOUND;
++        }
+         return ScriptableObject.getProperty(obj, name);
+     }
+ 
+--- a/org/htmlunit/corejs/javascript/ScriptRuntime.java
++++ b/org/htmlunit/corejs/javascript/ScriptRuntime.java
+@@ -2400,7 +2400,11 @@
+                         firstXMLObject = xmlObj;
+                     }
+                 } else {
+-                    result = ScriptableObject.getProperty(withObj, name);
++                    // Explicit Java namespaces must not capture unqualified names.
++                    result = withObj instanceof NativeJavaObject
++                                    && !ScriptableObject.hasProperty(withObj, name)
++                            ? Scriptable.NOT_FOUND
++                            : ScriptableObject.getProperty(withObj, name);
+                     if (result != Scriptable.NOT_FOUND) {
+                         // function this should be the target object of with
+                         thisObj = withObj;
+@@ -2484,7 +2488,11 @@
+                         firstXMLObject = xmlObj;
+                     }
+                 } else {
+-                    result = ScriptableObject.getProperty(withObj, name);
++                    // Explicit Java namespaces must not capture unqualified names.
++                    result = withObj instanceof NativeJavaObject
++                                    && !ScriptableObject.hasProperty(withObj, name)
++                            ? Scriptable.NOT_FOUND
++                            : ScriptableObject.getProperty(withObj, name);
+                     if (result != Scriptable.NOT_FOUND) {
+                         // function this should be the target object of with
+                         thisObj = withObj;

@@ -1,0 +1,253 @@
+// DSH 原生实现作为 Android library，与 Flutter add-to-app AAR 一起由阅读宿主打包。
+// 独立 namespace 生成各自的 R / BuildConfig；资源仍会在 APK 中合并，
+// 与宿主发生同名覆盖的资源必须使用 DSH 前缀。宿主和本模块的 minSdk 均为 26。
+plugins {
+    id 'com.android.library'
+    id 'org.jetbrains.kotlin.android'
+}
+
+def dshUpstream = new groovy.json.JsonSlurper().parse(file('upstream.json'))
+
+android {
+    namespace 'io.github.ccch1mneyyy.dsh_app'
+    compileSdk 36
+
+    defaultConfig {
+        minSdk 26
+        // DSH 的 targetSdk 是 28：它有意为之（见上游 docs/architecture.md），
+        // 因为要自签 ADB、Shizuku 之类的特权路径。这里保持一致。
+        consumerProguardFiles 'proguard-rules.pro'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+    buildTypes {
+        debug {
+            buildConfigField "String", "HOST_APPLICATION_ID",
+                    "\"${rootProject.ext.legado_application_id}${rootProject.ext.legado_debug_suffix}\""
+        }
+        release {
+            buildConfigField "String", "HOST_APPLICATION_ID",
+                    "\"${rootProject.ext.legado_application_id}${rootProject.ext.legado_release_suffix}\""
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+        coreLibraryDesugaringEnabled true
+    }
+
+    kotlin {
+        jvmToolchain {
+            languageVersion.set(JavaLanguageVersion.of(21))
+        }
+    }
+
+    // .tar.xz 必须原样保留，交给 XZ 解码器。
+    androidResources {
+        noCompress += ['xz', 'tar']
+    }
+
+    packaging {
+        jniLibs {
+            pickFirsts += ['**/libonnxruntime.so']
+            // 这些原生库上游已 strip 过，跳过重复 strip。
+            keepDebugSymbols += [
+                    '**/libflutter.so',
+                    '**/libapp.so',
+                    '**/libproot.so'
+            ]
+        }
+    }
+
+    sourceSets {
+        main {
+            java.srcDirs = ['src/main/java']
+            res.srcDirs = ['src/main/res']
+            assets.srcDirs = ['src/main/assets']
+            jniLibs.srcDirs = ['src/main/jniLibs']
+            manifest.srcFile 'src/main/AndroidManifest.xml'
+        }
+    }
+    lint {
+        targetSdk 28
+    }
+    testOptions {
+        targetSdk 28
+    }
+}
+
+
+androidComponents {
+    // AGP only enables the tested build type by default; verify release code too.
+    beforeVariants(selector().withBuildType('release')) { variantBuilder ->
+        variantBuilder.hostTests[com.android.build.api.variant.HostTestBuilder.UNIT_TEST_TYPE].enable = true
+    }
+}
+
+// Exercise pinned portable regressions against the adapted implementation. Materialize only
+// the selected sources: Kotlin reads SourceDirectorySet roots without nested include filters.
+def upstreamRuntimeTestNames = [
+        'AutoRestartPolicyTest',
+        'CrashClassifierTest',
+        'DirectFailureTest',
+        'DnsConfigLogTest',
+        'InstallAlertTest',
+        'LaunchDiagnosticsTest',
+        'LkgPlanTest',
+        'RuntimeRecoveryGateTest',
+        'StartupFailureStateTest',
+        'StartupTimelineTest',
+]
+// Keep the changed phone regressions portable; POSIX permission fault tests remain
+// in upstream's Linux suite. Fixtures are copied explicitly, never the whole tree.
+def upstreamPhoneTestPaths = [
+        'PhoneOperatorBridgeTest.kt',
+        'PhoneProbeCommandsTest.kt',
+        'PhoneRecentObservationsTest.kt',
+        'PhonePromptTest.kt',
+        'PhoneCallWorkTest.kt',
+        'PhoneCorePromptOwnerTest.kt',
+        'a11y/MainScreenPublicationsTest.kt',
+        'a11y/NativeReadObservationTest.kt',
+        'a11y/ScreenTextPrefixTest.kt',
+        'a11y/ScreenVerdictTest.kt',
+        'a11y/ProtectedTitleTextsTest.kt',
+        'skills/PhoneSkillImportTest.kt',
+        'PhoneTargetResolutionTest.kt',
+        'PhoneTaskObservationsTest.kt',
+        'PhoneTaskSessionsTest.kt',
+        'TestSystemLaunch.kt',
+        'a11y/NativeNotificationScrollTest.kt',
+        'background/BackgroundCollectPageTest.kt',
+        'background/BackgroundDisplayTest.kt',
+        'skills/PhoneSkillCoreTest.kt',
+        'skills/PhoneSkillInterventionAccountingTest.kt',
+        'skills/PhoneSkillPlanDraftTest.kt',
+        'skills/PhoneSkillPlanResolverTest.kt',
+        'skills/PhoneSkillServiceTest.kt',
+        'skills/PhoneTaskTraceTest.kt',
+        'benchmark/BenchmarkClock.kt',
+        'benchmark/PhoneBenchmarkFixture.kt',
+        'benchmark/PhoneDelayBenchmark.kt',
+        'benchmark/PhoneDeviceBenchmarks.kt',
+        'benchmark/PhonePlanRequests.kt',
+        'benchmark/PhoneReplayBenchmark.kt',
+        'benchmark/PhoneReplaySkills.kt',
+        'benchmark/PhoneTaskBenchmarkPeer.kt',
+        'benchmark/ScriptedPhoneDriver.kt',
+]
+def upstreamNativeTestRoot = rootProject.file('third_party/dsh-go/app/android/app/src/test/kotlin')
+def syncUpstreamRuntimeTests = tasks.register('syncUpstreamRuntimeTests', Sync) {
+    from(upstreamNativeTestRoot)
+    upstreamRuntimeTestNames.each { testName ->
+        include("io/github/ccch1mneyyy/dsh_app/runtime/${testName}.kt")
+    }
+    upstreamPhoneTestPaths.each { relative ->
+        include("io/github/ccch1mneyyy/dsh_app/phone/${relative}")
+    }
+    into(layout.buildDirectory.dir('generated/upstream-runtime-tests'))
+    includeEmptyDirs = false
+    doFirst {
+        def selected = upstreamRuntimeTestNames.collect { "runtime/${it}.kt" } +
+                upstreamPhoneTestPaths.collect { "phone/${it}" }
+        def missing = selected.findAll {
+            !new File(upstreamNativeTestRoot, "io/github/ccch1mneyyy/dsh_app/${it}").isFile()
+        }
+        if (!missing.isEmpty()) {
+            throw new GradleException("Pinned upstream regression sources are missing: ${missing.join(', ')}")
+        }
+    }
+}
+kotlin.sourceSets.named('test') {
+    kotlin.srcDir(syncUpstreamRuntimeTests)
+}
+// AGP's lint model reads Kotlin source roots without their builtBy metadata.
+// Both model generation and analysis must declare the generated regression source dependency.
+tasks.configureEach {
+    if ((name.startsWith('generate') && name.contains('UnitTestLint')) ||
+            (name.startsWith('lintAnalyze') && name.endsWith('UnitTest'))) {
+        dependsOn(syncUpstreamRuntimeTests)
+    }
+}
+
+
+// A failed/interrupted preparation must never silently ship a mixed runtime.
+// Inputs include verifier dependencies so successful checks remain incremental.
+def runtimeVerificationReport = layout.buildDirectory.file('reports/dsh/runtime.json')
+def runtimeVerificationOutput = new ByteArrayOutputStream()
+def verifyDshRuntime = tasks.register('verifyDshRuntime', Exec) {
+    group = 'verification'
+    description = 'Verify the pinned DSH runtime source, archive and native libraries.'
+    workingDir(rootProject.projectDir)
+    commandLine(providers.gradleProperty('dsh.pythonExecutable').getOrElse('python'),
+            rootProject.file('dsh/verify_runtime.py').absolutePath)
+    inputs.files(rootProject.files('dsh/upstream.json', 'dsh/verify_runtime.py', 'dsh/repack_runtime.py'))
+    inputs.dir('src/main/assets/runtime')
+    inputs.dir('src/main/jniLibs')
+    inputs.files(rootProject.fileTree('third_party/dsh-go/runtime') {
+        exclude '.work/**', 'out/**', '**/node_modules/**', '**/__pycache__/**'
+    })
+    outputs.file(runtimeVerificationReport)
+    standardOutput = runtimeVerificationOutput
+    doFirst {
+        if (!file('src/main/assets/runtime/manifest.json').isFile()) {
+            throw new GradleException('DSH runtime is missing; run python dsh/prepare_build.py before Gradle.')
+        }
+        runtimeVerificationOutput.reset()
+    }
+    doLast {
+        def report = runtimeVerificationReport.get().asFile
+        report.parentFile.mkdirs()
+        report.setText(runtimeVerificationOutput.toString('UTF-8'), 'UTF-8')
+    }
+}
+tasks.named('preBuild') {
+    dependsOn(verifyDshRuntime)
+}
+
+dependencies {
+    testImplementation(libs.junit)
+    implementation(libs.appcompat.appcompat)
+    // DSH Flutter 界面本体：libapp.so（Dart AOT）+ flutter_assets +
+    // GeneratedPluginRegistrant（13 个插件）。由 flutter build aar 产出，
+    // 其 pom 会传递全部插件 AAR 与 flutter_embedding / arm64_v8a_release。
+    implementation("${dshUpstream.flutterAndroidPackage}:flutter_release:${dshUpstream.flutterMavenVersion}") {
+        exclude group: "com.microsoft.onnxruntime", module: "onnxruntime-android"
+    }
+
+    // Flutter 引擎 Java 层与 AOT 构建共同读取 upstream.json 中的引擎 hash。
+    implementation "io.flutter:flutter_embedding_release:1.0.0-${dshUpstream.flutterEngineRevision}"
+
+    // rootfs 的 .tar.xz 解码
+    implementation "org.tukaani:xz:1.10"
+
+    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.27.0"
+    implementation(libs.media3.exoplayer)
+
+    // 中文 OCR（插件用）
+    implementation "com.google.mlkit:text-recognition-chinese:16.0.1"
+
+    // 手机操控：Shizuku / 自签 ADB
+    implementation "dev.rikka.shizuku:api:13.1.5"
+    implementation "dev.rikka.shizuku:provider:13.1.5"
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1") {
+        // libadb 传递的 bcprov-jdk15to18:1.81 与宿主的 bcprov-jdk18on:1.86
+        // 全类冲突（checkDuplicateClasses）。二者包名相同，ADB 密钥用到的
+        // ASN.1/X.509 API 兼容，统一由宿主 1.86 提供。
+        exclude group: "org.bouncycastle", module: "bcprov-jdk15to18"
+    }
+    implementation "org.conscrypt:conscrypt-android:2.8.0"
+    // 与 Legado 宿主统一到 bcprov/bcpkix-jdk18on:1.86。
+    // 上游 DSH 用的是 jdk15to18:1.81，两套 bcprov 会全类冲突（Duplicate class）。
+    // DSH 只用到 JcaX509* / JcaContentSignerBuilder，1.86 的 API 完全兼容。
+    implementation "org.bouncycastle:bcpkix-jdk18on:1.86"
+
+    // web islands 的强制深色
+    implementation "androidx.webkit:webkit:1.15.0"
+
+    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs_nio:2.0.4"
+}
+

@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/ccch1mneyyy/dsh-Go.git",
+  "revision": "198ecccd973811b3e8243e1eac1b2d361d142e48",
+  "version": "1.7.0",
+  "flutterMavenVersion": "1.7.0-198ecccd-legado.1",
+  "flutterVersion": "3.47.9",
+  "flutterEngineRevision": "89c39edfdfae2949f6806e4a315c0c08522238b7",
+  "checkedDate": "2026-12-07",
+  "runtimeBase": {
+    "release": "v1.6.1",
+    "apkSha256": "e36c1c0e1830cd418c735034b40efe64ac64de705dbf643615d3a401db3ee676"
+  },
+  "flutterAndroidPackage": "io.legado.dsh.flutter"
+}
