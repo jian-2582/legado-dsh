@@ -3,7 +3,7 @@
 buildscript {
     ext{
         compile_sdk_version = 36
-        legado_application_id = 'com.legado.app'
+        legado_application_id = 'io.jian2582.legado'
         legado_release_suffix = '.releaseA'
         legado_debug_suffix = '.debug'
 //        build_tool_version = '34.0.0'
