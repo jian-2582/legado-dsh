@@ -5,10 +5,19 @@
     tools:ignore="AlwaysShowAction">
 
     <item
+        android:id="@+id/menu_chapter_rename"
+        android:icon="@drawable/ic_edit"
+        android:title="@string/chapter_edit_rename"
+        app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/menu_chapter_discard"
+        android:title="@string/chapter_edit_discard"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/menu_search"
         android:icon="@drawable/ic_search"
         android:title="@string/search"
-        app:showAsAction="ifRoom" />
+        app:showAsAction="never" />
 
     <item
         android:id="@+id/menu_save"
@@ -18,7 +27,7 @@
 
     <item
         android:id="@+id/menu_reset"
-        android:title="@string/reset"
+        android:title="@string/chapter_edit_restore"
         app:showAsAction="never" />
 
     <item

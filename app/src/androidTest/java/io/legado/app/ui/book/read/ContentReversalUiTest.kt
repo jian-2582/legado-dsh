@@ -27,6 +27,8 @@ import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import io.legado.app.R
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.BookType
@@ -610,15 +612,16 @@ class ContentReversalUiTest {
         reverseFromMenu(false, reversed)
         openOverflow()
         onView(withText(R.string.edit_content)).inRoot(isPlatformPopup()).perform(click())
-        await("content editor loaded") { activity ->
-            activity.supportFragmentManager.fragments.filterIsInstance<ContentEditDialog>()
-                .any { it.view != null && it.viewModel.hasDraft }
+        await("full page editor loaded") {
+            val editor = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<ContentEditActivity>().singleOrNull()
+            editor?.findViewById<View>(R.id.content_view)?.isEnabled == true && !editor.window.isFloating
         }
         val edited = "Saved by the visible content editor. 😀"
         val beforeEdit = ReadBook.curTextChapter
-        onView(withId(R.id.content_view)).inRoot(isDialog())
+        onView(withId(R.id.content_view))
             .perform(replaceText(edited), closeSoftKeyboard())
-        onView(withId(R.id.menu_save)).inRoot(isDialog()).perform(click())
+        onView(withId(R.id.menu_save)).perform(click())
         await("editor saved exact text") { BookHelp.getContent(book, chapters[0]) == edited }
         awaitReader(0, beforeEdit)
         openOverflow()

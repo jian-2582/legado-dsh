@@ -1,0 +1,274 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background"
+    android:orientation="vertical">
+
+    <androidx.appcompat.widget.Toolbar
+        android:id="@+id/tool_bar"
+        android:layout_width="match_parent"
+        android:layout_height="?attr/actionBarSize"
+        app:navigationContentDescription="@string/go_back"
+        app:navigationIcon="@drawable/ic_arrow_back"
+        app:popupTheme="@style/AppTheme.PopupOverlay"
+        app:subtitleTextAppearance="@style/ChapterEditorSubtitle"
+        app:titleTextAppearance="@style/ToolbarTitle" />
+
+    <LinearLayout
+        android:id="@+id/document_info"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:paddingStart="20dp"
+        android:paddingEnd="8dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/chapter_edit_body"
+            android:textColor="@color/primaryText"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/character_count"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/secondaryText"
+            android:textSize="12sp" />
+
+        <androidx.appcompat.widget.AppCompatCheckBox
+            android:id="@+id/plain_text_toggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:saveEnabled="false"
+            android:text="@string/content_edit_plain_text"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/search_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/background_card"
+        android:orientation="vertical"
+        android:paddingHorizontal="6dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical">
+
+            <io.legado.app.lib.theme.view.ThemeEditText
+                android:id="@+id/search_input"
+                style="@style/ChapterEditorField"
+                android:hint="@string/search"
+                android:imeOptions="actionSearch|flagNoExtractUi" />
+
+            <TextView
+                android:id="@+id/search_count"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
+                android:gravity="center"
+                android:maxWidth="68dp"
+                android:textColor="@color/secondaryText"
+                android:textSize="12sp" />
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btn_search_prev"
+                style="@style/ChapterEditorIcon"
+                android:contentDescription="@string/help_search_prev"
+                android:rotation="180"
+                app:srcCompat="@drawable/ic_arrow_down" />
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btn_search_next"
+                style="@style/ChapterEditorIcon"
+                android:contentDescription="@string/help_search_next"
+                app:srcCompat="@drawable/ic_arrow_down" />
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btn_options"
+                style="@style/ChapterEditorIcon"
+                android:contentDescription="@string/chapter_edit_options"
+                app:srcCompat="@drawable/ic_find_replace" />
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btn_close_search"
+                style="@style/ChapterEditorIcon"
+                android:contentDescription="@string/close"
+                app:srcCompat="@drawable/ic_baseline_close" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/search_options"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical">
+
+                <io.legado.app.lib.theme.view.ThemeEditText
+                    android:id="@+id/replace_input"
+                    style="@style/ChapterEditorField"
+                    android:hint="@string/chapter_edit_replacement"
+                    android:imeOptions="actionDone|flagNoExtractUi" />
+
+                <Button android:id="@+id/btn_replace" style="@style/ChapterEditorAction" android:text="@string/chapter_edit_current" />
+                <Button android:id="@+id/btn_replace_all" style="@style/ChapterEditorAction" android:text="@string/chapter_edit_all" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical">
+
+                <androidx.appcompat.widget.AppCompatCheckBox
+                    android:id="@+id/search_regex"
+                    style="@style/ChapterEditorOption"
+                    android:text="@string/regex" />
+
+                <androidx.appcompat.widget.AppCompatCheckBox
+                    android:id="@+id/search_match_case"
+                    style="@style/ChapterEditorOption"
+                    android:text="@string/content_search_match_case" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/error_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:accessibilityLiveRegion="polite"
+        android:background="@color/background_card"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="8dp"
+        android:textColor="@color/primaryText"
+        android:visibility="gone" />
+
+    <View style="@style/ChapterEditorDivider" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <io.legado.app.lib.theme.view.ThemeEditText
+                android:id="@+id/content_view"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:allowUndo="false"
+                android:background="@null"
+                android:gravity="top|start"
+                android:hint="@string/chapter_edit_body"
+                android:imeOptions="flagNoExtractUi"
+                android:importantForAutofill="no"
+                android:inputType="textMultiLine|textCapSentences"
+                android:lineSpacingMultiplier="1.28"
+                android:paddingStart="20dp"
+                android:paddingTop="16dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="24dp"
+                android:saveEnabled="false"
+                android:textColor="@color/primaryText"
+                android:textSize="18sp" />
+
+            <io.legado.app.ui.widget.seekbar.VerticalSeekBarWrapper
+                android:id="@+id/position_bar_container"
+                android:layout_width="28dp"
+                android:layout_height="match_parent"
+                android:visibility="invisible">
+
+                <io.legado.app.lib.theme.view.ThemeSeekBar
+                    android:id="@+id/position_bar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="@string/content_edit_position"
+                    android:max="10000"
+                    android:rotation="90"
+                    android:saveEnabled="false" />
+            </io.legado.app.ui.widget.seekbar.VerticalSeekBarWrapper>
+        </LinearLayout>
+
+        <io.legado.app.ui.widget.anima.RotateLoading
+            android:id="@+id/rl_loading"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="center"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:id="@+id/editor_tools"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/background_card"
+        android:orientation="vertical">
+
+        <View style="@style/ChapterEditorDivider" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="4dp">
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btn_undo"
+                style="@style/ChapterEditorIcon"
+                android:contentDescription="@string/chapter_edit_undo"
+                app:srcCompat="@drawable/ic_chapter_undo" />
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btn_redo"
+                style="@style/ChapterEditorIcon"
+                android:contentDescription="@string/chapter_edit_redo"
+                app:srcCompat="@drawable/ic_chapter_redo" />
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btn_find"
+                style="@style/ChapterEditorIcon"
+                android:contentDescription="@string/search"
+                app:srcCompat="@drawable/ic_search" />
+
+            <View
+                android:layout_width="1dp"
+                android:layout_height="20dp"
+                android:layout_marginHorizontal="4dp"
+                android:background="@color/divider" />
+
+            <HorizontalScrollView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:requiresFadingEdge="horizontal"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/symbols"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

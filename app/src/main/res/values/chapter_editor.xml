@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chapter_edit_clean">No unsaved changes</string>
+    <string name="chapter_edit_dirty">Unsaved changes</string>
+    <string name="chapter_edit_saving">Saving…</string>
+    <string name="chapter_edit_rename">Edit chapter title</string>
+    <string name="chapter_edit_discard">Discard changes</string>
+    <string name="chapter_edit_stay">Keep editing</string>
+    <string name="chapter_edit_leave">Save changes to this chapter?</string>
+    <string name="chapter_edit_restore">Restore from source</string>
+    <string name="chapter_edit_restore_info">Fetch the original text into this draft? You can undo this. The saved chapter will not change until you tap Save.</string>
+    <string name="chapter_edit_empty">The chapter text cannot be empty. Nothing was saved.</string>
+    <string name="chapter_edit_empty_title">Enter a chapter title.</string>
+    <string name="chapter_edit_unavailable">Chapter or source unavailable</string>
+    <string name="chapter_edit_load_error">Could not open chapter: %1$s. Tap to retry.</string>
+    <string name="chapter_edit_restore_error">Could not restore: %1$s. Your draft is unchanged.</string>
+    <string name="chapter_edit_save_error">Could not save: %1$s. Your draft is still here.</string>
+    <string name="chapter_edit_conflict">The chapter changed elsewhere. Copy your draft before reopening it.</string>
+    <string name="chapter_edit_undo">Undo</string>
+    <string name="chapter_edit_redo">Redo</string>
+    <string name="chapter_edit_options">Search options and replacement</string>
+    <string name="chapter_edit_replacement">Replacement (literal text)</string>
+    <string name="chapter_edit_current">Replace</string>
+    <string name="chapter_edit_all">Replace all</string>
+    <string name="chapter_edit_confirm_all">Replace %1$d matches in this chapter? You can undo them in one step.</string>
+    <string name="chapter_edit_body">Chapter text</string>
+    <string name="chapter_edit_symbols">Insert punctuation</string>
+    <string name="chapter_edit_characters">%1$,d characters</string>
+    <string name="chapter_edit_hide_options">Hide replacement options</string>
+    <string name="chapter_edit_loading">Opening chapter…</string>
+    <string name="chapter_edit_restoring">Fetching original text…</string>
+    <string name="chapter_edit_draft_error">Could not keep a recovery copy: %1$s. Save your draft before leaving the app.</string>
+</resources>

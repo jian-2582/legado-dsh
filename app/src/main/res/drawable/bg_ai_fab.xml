@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AI 悬浮按钮（黑色鲸鱼）的圆底。
+     不要纯白贴片，也不要硬描边；用一层柔和的分层圆：中心略透亮、边缘稍实，
+     让黑色鲸鱼在日间白底与夜间深底上都能站得住，又不至于在正文上糊出一块色斑。
+     stroke 用极淡的黑，仅用于在浅色背景上勾出圆形边界。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#D9FFFFFF" />
+    <stroke
+        android:width="0.5dp"
+        android:color="#1A000000" />
+</shape>

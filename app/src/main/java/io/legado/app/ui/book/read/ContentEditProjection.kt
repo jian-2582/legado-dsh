@@ -9,7 +9,7 @@ internal class ContentEditProjection(val raw: String) {
         while (matcher.find()) add(matcher.start() until matcher.end())
     }
 
-    val text: String = buildString {
+    val text: String = if (images.isEmpty()) raw else buildString(raw.length - images.sumOf { it.last + 1 - it.first }) {
         var offset = 0
         images.forEach {
             append(raw, offset, it.first)
@@ -35,17 +35,38 @@ internal class ContentEditProjection(val raw: String) {
     }
 
     fun replace(start: Int, end: Int, replacement: String): String {
-        require(start in 0..end && end <= text.length)
-        val from = rawOffset(start)
-        val to = rawOffset(end, afterImages = false).coerceAtLeast(from)
-        return buildString {
-            append(raw, 0, from)
-            append(replacement)
-            // Removing visible text must not silently delete the hidden images within it.
-            images.filter { it.first >= from && it.last < to }.forEach {
-                append(raw, it.first, it.last + 1)
+        return replaceMatches(listOf(start until end), replacement).first
+    }
+
+    /** Ranges are ordered offsets in visible text. Walk hidden markup only once for replace-all. */
+    fun replaceMatches(ranges: List<IntRange>, replacement: String): Pair<String, Int> {
+        var imageIndex = 0
+        var hiddenLength = 0
+        var copied = 0
+        var caret = 0
+        fun rawAt(offset: Int, includeBoundary: Boolean): Int {
+            while (imageIndex < images.size) {
+                val image = images[imageIndex]
+                val visibleAt = image.first - hiddenLength
+                if (visibleAt > offset || (visibleAt == offset && !includeBoundary)) break
+                hiddenLength += image.last + 1 - image.first
+                imageIndex++
             }
-            append(raw, to, raw.length)
+            return offset + hiddenLength
         }
+        val result = buildString {
+            ranges.forEach { range ->
+                val start = rawAt(range.first, true)
+                val firstInside = imageIndex
+                val end = rawAt(range.last + 1, false)
+                append(raw, copied, start)
+                append(replacement)
+                caret = length
+                for (i in firstInside until imageIndex) append(raw, images[i].first, images[i].last + 1)
+                copied = end
+            }
+            append(raw, copied, raw.length)
+        }
+        return result to caret
     }
 }
