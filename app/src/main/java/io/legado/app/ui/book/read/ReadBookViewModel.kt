@@ -18,6 +18,7 @@ import io.legado.app.data.entities.BookProgress
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.TocLock
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.ResourceThemeGeneration
 import io.legado.app.help.book.refreshBookResources
@@ -259,6 +260,16 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
                 }
                 return false
             }
+        } else if (TocLock.isLocked(book.bookUrl)) {
+            // 目录已被 AI 扩写/编辑接管（TocLock）。这里绝不能走下面的
+            // WebBook.getChapterListAwait：它会 delByBook 后把书源那份原目录
+            // 插回去，刚建好的 20 章当场蒸发（v20 及以前的真实 bug）。
+            // 只从数据库重载目录，让阅读页看到外部通道写入的章节。
+            val cached = appDb.bookChapterDao.getChapterList(book.bookUrl)
+            book.totalChapterNum = cached.size
+            appDb.bookDao.update(book)
+            ReadBook.onChapterListUpdated(book)
+            return true
         } else {
             ReadBook.bookSource?.let {
                 val oldBook = book.copy()

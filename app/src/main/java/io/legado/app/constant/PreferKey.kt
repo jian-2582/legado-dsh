@@ -306,4 +306,8 @@ object PreferKey {
     const val editAutoComplete = "editAutoComplete"
     const val showBoardLine = "showBoardLine"
     const val bottomBarSkin = "bottomBarSkin"
+
+    /** 阅读页右下角「AI 助手」悬浮按钮（黑色鲸鱼）的显隐开关，默认开启。 */
+    const val dshAiFab = "dshAiFab"
+
 }

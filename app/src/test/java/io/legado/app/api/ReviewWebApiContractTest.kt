@@ -104,7 +104,8 @@ class ReviewWebApiContractTest {
             "if (uri.startsWith(\"/vue/\") && uri.endsWith(\".html\"))"
         ).substringBefore("}")
         assertTrue(vueHtmlHeaders.contains("addHeader(\"Cache-Control\", \"no-cache\")"))
-        assertTrue(server.contains("if (uri == \"/legacyReviewPage\") \"<redacted>\""))
+        assertTrue(server.contains("\"/legacyReviewPage\", \"/readerMedia\", \"/closeReaderMedia\""))
+        assertTrue(server.contains("\"<redacted>\" else session.queryParameterString"))
         assertTrue(axios.contains("'openLegacyReview'"))
         assertFalse(axios.contains("'legacyReviewPage'"))
         assertTrue(axios.contains("'runLegacyReview'"))

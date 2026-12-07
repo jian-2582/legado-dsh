@@ -5,6 +5,8 @@ package io.legado.app.utils
 import android.net.Uri
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 
 fun File.getFile(vararg subDirFiles: String): File {
     val path = FileUtils.getPath(this, *subDirFiles)
@@ -15,9 +17,35 @@ fun File.exists(vararg subDirFiles: String): Boolean {
     return getFile(*subDirFiles).exists()
 }
 
+/** Follows links component by component, including before a parent traversal. */
+internal fun File.realPathWithMissingTail(): File {
+    val absolute = toPath().toAbsolutePath()
+    var resolved = requireNotNull(absolute.root)
+    for (component in absolute) {
+        when (component.toString()) {
+            "." -> continue
+            ".." -> {
+                resolved = resolved.parent ?: resolved
+            }
+            else -> {
+                val candidate = resolved.resolve(component)
+                resolved = try {
+                    candidate.toRealPath()
+                } catch (error: NoSuchFileException) {
+                    if (Files.isSymbolicLink(candidate)) {
+                        throw SecurityException("无法解析文件路径中的符号链接", error)
+                    }
+                    candidate
+                }
+            }
+        }
+    }
+    return resolved.toFile()
+}
+
 internal fun File.isSameOrDescendantOf(parent: File): Boolean {
-    val parentPath = parent.canonicalFile.toPath()
-    return canonicalFile.toPath().startsWith(parentPath)
+    val parentPath = parent.realPathWithMissingTail().toPath()
+    return realPathWithMissingTail().toPath().startsWith(parentPath)
 }
 
 @Throws(Exception::class)

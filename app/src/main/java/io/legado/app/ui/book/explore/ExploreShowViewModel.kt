@@ -152,10 +152,18 @@ class ExploreShowViewModel(application: Application) : BaseViewModel(application
         }
         categoriesLoading = true
         execute { source.exploreKinds() }.onSuccess { kinds ->
-            categoriesData.value = kinds.filter {
-                it.type == ExploreKind.Type.url && !it.url.isNullOrBlank() &&
-                        !it.title.startsWith("ERROR:")
-            }
+            // 分组本身没有 url，不能直接当分类；这里把它的子分类平铺出来，
+            // 保证「只写了 > 子分类」的书源在这里也不会一个分类都不剩。
+            // （层级折叠在主页发现卡片里做；发现页顶部仍是单层 tabs。）
+            categoriesData.value = kinds.flatMap { kind ->
+                when {
+                    kind.isGroup -> kind.children.orEmpty()
+                        .filter { !it.url.isNullOrBlank() }
+                    kind.type == ExploreKind.Type.url && !kind.url.isNullOrBlank() ->
+                        listOf(kind)
+                    else -> emptyList()
+                }
+            }.filter { !it.title.startsWith("ERROR:") }
         }.onError {
             context.toastOnUi(it.localizedMessage)
         }.onFinally {

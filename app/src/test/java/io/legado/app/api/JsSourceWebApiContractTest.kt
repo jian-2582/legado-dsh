@@ -25,7 +25,7 @@ class JsSourceWebApiContractTest {
         val tokenStorage = appConfig.substringAfter("var jsSourceApiToken")
             .substringBefore("var tocUiUseReplace")
 
-        assertTrue(tokenStorage.contains(".commit()"))
+        assertTrue(tokenStorage.contains(".edit(commit = true)"))
         assertFalse(tokenStorage.contains(".apply()"))
     }
 
@@ -303,7 +303,7 @@ class JsSourceWebApiContractTest {
             .substringBefore("Method.POST ->")
         assertTrue(
             optionsBranch.contains(
-                "response.addHeader(\"Access-Control-Allow-Methods\", \"GET, POST\")"
+                "response.addHeader(\"Access-Control-Allow-Methods\", \"GET, HEAD, POST\")"
             )
         )
         val webHeaders = server.substringAfter("private fun Response.addWebHeaders")
@@ -422,7 +422,7 @@ class JsSourceWebApiContractTest {
         assertTrue(webApi.contains("'Content-Type': 'text/plain; charset=utf-8'"))
         assertTrue(webApi.contains("params: { openedSourceUrl }"))
         assertTrue(controller.contains("openedSourceUrl = openedSourceUrl"))
-        assertTrue(form.contains("source[namespace] ||= {}"))
+        assertTrue(form.contains("setFieldValue(id, namespace, ${'$'}event)"))
 
         val reviewFields = listOf(
             "enabled",

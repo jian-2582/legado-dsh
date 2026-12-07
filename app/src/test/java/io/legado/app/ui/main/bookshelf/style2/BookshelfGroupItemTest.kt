@@ -4,6 +4,7 @@ import io.legado.app.constant.BookType
 import io.legado.app.data.entities.BookGroup
 import io.legado.app.data.entities.BookshelfBook
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -100,6 +101,20 @@ class BookshelfGroupItemTest {
         val persisted = sameOrigin.copy(persistedCoverUrl = "/covers/local.cover")
         assertEquals(persisted.persistedCoverUrl, persisted.displayCover)
         assertNull(persisted.coverSourceOrigin)
+    }
+
+    @Test
+    fun coverSignaturesCompareOrderedValuesInsteadOfListIdentity() {
+        val group = BookGroup(1)
+        val first = book("first", group = 1)
+        val second = book("second", group = 1)
+        fun signature(books: List<BookshelfBook>) = BookshelfGroupItem(group, books).coverSignature
+        val original = signature(listOf(first, second))
+        assertEquals(original, signature(listOf(first.copy(), second.copy())))
+        assertNotEquals(original, signature(listOf(second, first)))
+        assertNotEquals(original, signature(listOf(first.copy(name = "Renamed"), second)))
+        assertNotEquals(original, signature(listOf(first.copy(coverUrl = null), second)))
+        assertNotEquals(original, signature(listOf(first.copy(origin = "https://other.example.com"), second)))
     }
 
     private fun urls(item: BookshelfGroupItem) = item.previewBooks.map { it.bookUrl }

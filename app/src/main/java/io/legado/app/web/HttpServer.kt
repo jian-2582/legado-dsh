@@ -3,7 +3,13 @@ package io.legado.app.web
 import android.graphics.Bitmap
 import fi.iki.elonen.NanoHTTPD
 import io.legado.app.api.ReturnData
+import io.legado.app.api.controller.ReaderMediaController
+import io.legado.app.api.controller.NotebookController
+import io.legado.app.api.controller.ChapterEditController
 import io.legado.app.api.controller.BookController
+import io.legado.app.api.controller.SourceSearchController
+import io.legado.app.api.controller.ExploreController
+import io.legado.app.api.controller.ContentSearchController
 import io.legado.app.api.controller.BookSourceController
 import io.legado.app.api.controller.BookSourceCheckController
 import io.legado.app.api.controller.HttpLogController
@@ -15,6 +21,7 @@ import io.legado.app.service.WebService
 import io.legado.app.utils.GSON
 import io.legado.app.utils.LogUtils
 import io.legado.app.utils.stackTraceStr
+import io.legado.app.web.dsh.DshWebGateway
 import io.legado.app.web.utils.AssetsWeb
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -34,7 +41,7 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
         val ct = ContentType(session.headers["content-type"]).tryUTF8()
         session.headers["content-type"] = ct.contentTypeHeader
         var uri = session.uri
-        val logQuery = if (uri == "/legacyReviewPage") "<redacted>" else session.queryParameterString
+        val logQuery = if (uri in setOf("/legacyReviewPage", "/readerMedia", "/closeReaderMedia")) "<redacted>" else session.queryParameterString
 
         val startAt = System.currentTimeMillis()
         LogUtils.d(TAG) {
@@ -42,6 +49,22 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
         }
 
         try {
+            if (uri in setOf("/dsh/status", "/dsh/start", "/dsh/connect", "/dsh/reading-context") && session.method != Method.OPTIONS) {
+                return DshWebGateway.control(session).apply { addWebHeaders(session.headers["origin"], uri) }
+            }
+            if (uri == "/readerMedia" && session.method in setOf(Method.GET, Method.HEAD)) {
+                return ReaderMediaController.stream(session).apply {
+                    addWebHeaders(session.headers["origin"], uri)
+                    addHeader("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length, X-Legado-Media-Url")
+                    addHeader("Referrer-Policy", "no-referrer")
+                }
+            }
+            if (uri == "/closeReaderMedia" && session.method == Method.POST) {
+                return newFixedLengthResponse(Response.Status.OK, JSON_MIME,
+                    GSON.toJson(ReaderMediaController.close(session.parameters))).apply {
+                    addWebHeaders(session.headers["origin"], uri)
+                }
+            }
             when (session.method) {
                 Method.OPTIONS -> {
                     val response = newFixedLengthResponse(
@@ -49,8 +72,8 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
                         "text/plain; charset=utf-8",
                         ""
                     )
-                    response.addHeader("Access-Control-Allow-Methods", "GET, POST")
-                    response.addHeader("Access-Control-Allow-Headers", "content-type, x-legado-token")
+                    response.addHeader("Access-Control-Allow-Methods", "GET, HEAD, POST")
+                    response.addHeader("Access-Control-Allow-Headers", "content-type, x-legado-token, range, if-range")
                     response.addWebHeaders(session.headers["origin"], uri)
                     //response.addHeader("Access-Control-Max-Age", "3600");
                     return response
@@ -91,6 +114,9 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
                                 "/saveBook" -> BookController.saveBook(postData)
                                 "/deleteBook" -> BookController.deleteBook(postData)
                                 "/saveBookProgress" -> BookController.saveBookProgress(postData)
+                                "/saveNotebookNote" -> NotebookController.save(postData)
+                                "/saveChapterEdit" -> ChapterEditController.save(postData)
+                                "/deleteNotebookNote" -> NotebookController.delete(postData)
                                 "/addLocalBook" -> BookController.addLocalBook(
                                     session.parameters,
                                     files,
@@ -136,6 +162,10 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
                         returnData = when (uri) {
                             "/getBookSource" -> BookSourceController.getSource(parameters)
                             "/getBookSources" -> BookSourceController.sources
+                            "/getExploreSources" -> ExploreController.sources()
+                            "/getExploreKinds" -> ExploreController.kinds(parameters)
+                            "/exploreBooks" -> ExploreController.books(parameters)
+                            "/searchSourceBooks" -> SourceSearchController.books(parameters)
                             "/getBookSourcesForManagement" -> BookSourceCheckController.sources(parameters)
                             "/getBookSourceCheckStates" -> BookSourceCheckController.states()
                             "/getJsSourceApiTokenRequired" ->
@@ -143,9 +173,13 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
                             "/getHttpLogs" -> HttpLogController.getLogs(parameters)
                             "/getHttpLog" -> HttpLogController.getLog(parameters)
                             "/getBookshelf" -> BookController.bookshelf
+                            "/getNotebookNotes" -> NotebookController.list(parameters)
+                            "/openChapterEdit" -> ChapterEditController.open(parameters)
                             "/getChapterList" -> BookController.getChapterList(parameters)
                             "/refreshToc" -> BookController.refreshToc(parameters)
                             "/getBookContent" -> BookController.getBookContent(parameters)
+                            "/getReaderChapter" -> ReaderMediaController.chapter(parameters)
+                            "/getBookContentForSearch" -> ContentSearchController.getContent(parameters)
                             "/getReviewSummary" -> ReviewController.getSummary(parameters)
                             "/getReviewDetail" -> ReviewController.getDetail(parameters)
                             "/getReviewReplies" -> ReviewController.getReplies(parameters)
@@ -205,7 +239,7 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
                     )
                 }
             }
-            response.addHeader("Access-Control-Allow-Methods", "GET, POST")
+            response.addHeader("Access-Control-Allow-Methods", "GET, HEAD, POST")
             response.addWebHeaders(session.headers["origin"], uri)
             if (shouldCloseConnection) {
                 response.closeConnection(true)
@@ -239,6 +273,7 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
             "default-src 'self' data: blob:; " +
                 "script-src 'self'; style-src 'self' 'unsafe-inline'; " +
                 "img-src * data: blob:; font-src 'self' data: http: https:; " +
+                "media-src 'self' blob:; worker-src 'self' blob:; " +
                 "connect-src * ws: wss:; frame-src 'self' http: https:; " +
                 "object-src 'none'; base-uri 'self'"
         private const val LEGACY_REVIEW_RESOURCE_POLICY =
@@ -264,6 +299,10 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
             "/runLegacyReview",
         )
         private val PROTECTED_HTTP_LOG_READ_ROUTES = setOf(
+            "/getExploreSources",
+            "/getExploreKinds",
+            "/exploreBooks",
+            "/searchSourceBooks",
             "/getBookSourceCheckStates",
             "/getBookSourcesForManagement",
             "/getHttpLogs",
@@ -276,7 +315,14 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
         origin?.let { addHeader("Access-Control-Allow-Origin", it) }
         if (
             uri in PROTECTED_HTTP_LOG_READ_ROUTES ||
-            uri == "/getJsSourceApiTokenRequired"
+            uri == "/getJsSourceApiTokenRequired" ||
+            uri == "/getBookContent" ||
+            uri == "/getBookContentForSearch" ||
+            uri in setOf(
+                "/getReaderChapter", "/readerMedia", "/closeReaderMedia",
+                "/getNotebookNotes", "/saveNotebookNote", "/deleteNotebookNote",
+                "/openChapterEdit", "/saveChapterEdit",
+            )
         ) {
             addHeader("Cache-Control", "no-store")
         }

@@ -4,6 +4,10 @@ import com.google.gson.JsonObject
 import com.script.ScriptBindings
 import com.script.rhino.RhinoInterruptError
 import com.script.rhino.RhinoScriptEngine
+import com.script.rhino.RhinoModernCompiler
+import io.legado.app.help.sourceapi.ModernSourceSession
+import org.htmlunit.corejs.javascript.LambdaFunction
+import org.htmlunit.corejs.javascript.Undefined
 import io.legado.app.constant.BookSourceType
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.rule.ContentRule
@@ -67,6 +71,12 @@ object JsSourceConfig {
     }
 
     private fun declaresTopLevelFunctions(text: String, names: Set<String>): Boolean {
+        if (RhinoModernCompiler.isModern(text)) {
+            return runCatching {
+                val metadata = ModernSourceSession.compilation(text).getAsJsonObject("metadata")
+                metadata.getAsJsonArray("functions").map { it.asString }.containsAll(names)
+            }.getOrDefault(false)
+        }
         val declared = hashSetOf<String>()
         val root = runCatching { Parser().parse(text, null, 1) }.getOrNull() ?: return false
         root.visit { node ->
@@ -95,9 +105,23 @@ object JsSourceConfig {
         coroutineContext: CoroutineContext?,
     ): BookSource {
         val scope = RhinoScriptEngine.getRuntimeScope(ScriptBindings())
-        SharedJsScope.installCryptoJs(scope, coroutineContext)
+        val modern = RhinoModernCompiler.isModern(text)
+        if (!modern) SharedJsScope.installCryptoJs(scope, coroutineContext)
         try {
-            RhinoScriptEngine.eval(text, scope, coroutineContext)
+            if (modern) {
+                // Importing a source reads literal metadata only: no imports, timers, network or setup.
+                val metadata = ModernSourceSession.compilation(text, context = coroutineContext).getAsJsonObject("metadata")
+                val error = metadata.get("configError")
+                require(error == null || error.isJsonNull) { error.asString }
+                val config = metadata.get("config")
+                require(config != null && config.isJsonObject) { "Modern source requires a static config object" }
+                RhinoScriptEngine.eval("var config=" + GSON.toJson(config), scope, coroutineContext)
+                RhinoScriptEngine.inScope(scope, coroutineContext) {
+                    metadata.getAsJsonArray("functions").forEach { name ->
+                        scope.defineProperty(name.asString, LambdaFunction(scope, name.asString, 0) { _, _, _, _ -> Undefined.instance }, 0)
+                    }
+                }
+            } else RhinoScriptEngine.eval(text, scope, coroutineContext)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -283,6 +307,12 @@ object JsSourceConfig {
     }
 
     fun stampLastUpdateTime(text: String, stamp: Long): String? {
+        if (RhinoModernCompiler.isModern(text)) {
+            val range = runCatching {
+                ModernSourceSession.compilation(text).getAsJsonObject("metadata").getAsJsonArray("lastUpdateRange")
+            }.getOrNull() ?: return null
+            return text.replaceRange(range[0].asInt, range[1].asInt, stamp.toString())
+        }
         val ranges = runCatching {
             mutableListOf<IntRange>().apply {
                 Parser().parse(text, null, 1).visit { node ->

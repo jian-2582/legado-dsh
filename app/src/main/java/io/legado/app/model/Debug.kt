@@ -69,9 +69,15 @@ object Debug {
         isHtml: Boolean = false,
         showTime: Boolean = true,
         state: Int = 1
+    ) = logWithPriority(sourceUrl, msg, Log.DEBUG, print, isHtml, showTime, state)
+
+    @Synchronized
+    internal fun logWithPriority(
+        sourceUrl: String?, msg: String, priority: Int, print: Boolean = true,
+        isHtml: Boolean = false, showTime: Boolean = true, state: Int = 1,
     ) {
         if (BuildConfig.DEBUG) {
-            Log.d("sourceDebug", msg)
+            Log.println(priority, "sourceDebug", msg)
         }
         //调试信息始终要执行
         callback?.let {

@@ -47,6 +47,12 @@ object EventBus {
     const val REFRESH_BOOK_INFO = "refreshBookInfo"
     const val REFRESH_BOOK_CONTENT = "refreshBookContent"
     const val REFRESH_BOOK_TOC = "refreshBookToc"
+    /**
+     * 外部通道（AI/DSH、MCP 写回工具）刚把正文写进章节缓存。
+     * 与 [REFRESH_BOOK_CONTENT] 不同：只重读磁盘缓存，不得删缓存或联网重下，
+     * 否则网络书刚写回的改写会被书源原文覆盖。
+     */
+    const val EXTERNAL_CONTENT_WRITTEN = "externalContentWritten"
     const val UP_VIDEO_INFO = "upVideoInfo"
     const val BOTTOM_BAR_SKIN = "bottomBarSkin"
     const val APP_LOG_UPDATED = "appLogUpdated"

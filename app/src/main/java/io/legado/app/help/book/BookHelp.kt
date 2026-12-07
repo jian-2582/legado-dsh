@@ -4,6 +4,7 @@ import android.os.ParcelFileDescriptor
 import androidx.core.util.AtomicFile
 import androidx.documentfile.provider.DocumentFile
 import com.script.rhino.runScriptWithContext
+import io.legado.app.R
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.AppPattern
 import io.legado.app.constant.EventBus
@@ -126,6 +127,17 @@ internal class ContentSaveFence {
 
 @Suppress("unused", "ConstPropertyName")
 object BookHelp {
+    /**
+     * 外部通道（内置 AI 的 MCP 工具）改写了正文/目录后置位。
+     * 阅读页被 AI 界面盖住时处于 CREATED，收不到 REFRESH_* 事件；
+     * 回到前台时 onResume 据此补刷一次，避免「改完还得退出章节重进」。
+     */
+    @Volatile
+    var externalContentDirty = false
+
+    @Volatile
+    var externalTocDirty = false
+
     private val downloadDir: File = appCtx.externalFiles
     private const val cacheFolderName = "book_cache"
     private const val cacheImageFolderName = "images"
@@ -137,13 +149,46 @@ object BookHelp {
 
     val cachePath = FileUtils.getPath(downloadDir, cacheFolderName)
 
+    /**
+     * 清缓存前把「最终改写稿」另存进 ai_backup 的 .aiprev。
+     *
+     * .aiprev 平时是「上一次写入前的正文」，未必等于最后一次改写；若直接删缓存，
+     * 最后一次改写会永久丢失。这里在删除前用缓存里的最终正文覆盖 .aiprev，
+     * 于是 revert_book / revert_chapter 的 to=previous 能把改写完整写回。
+     * App 界面里的「清除缓存」走的是这里，不经过 MCP 的快照工具，所以必须在此兜底。
+     * 后缀与 McpBackup 保持一致（这里刻意不反向依赖 web.mcp 包）。
+     */
+    private fun preserveRewritesBeforeClear(folderNames: List<String>) {
+        val cacheRoot = File(cachePath)
+        val backupRoot = File(cacheRoot.parentFile ?: cacheRoot, "ai_backup")
+        if (!backupRoot.isDirectory) return
+        folderNames.forEach { folder ->
+            val backupDir = File(backupRoot, folder)
+            if (!backupDir.isDirectory) return@forEach
+            val cacheDir = File(cacheRoot, folder)
+            backupDir.listFiles()?.forEach { original ->
+                if (!original.name.endsWith(".aibak")) return@forEach
+                val base = original.name.removeSuffix(".aibak")
+                val body = File(cacheDir, base)
+                if (!body.isFile) return@forEach
+                runCatching {
+                    File(backupDir, base + ".aiprev").writeText(body.readText())
+                }
+            }
+        }
+    }
+
     fun clearCache() {
+        val names = File(cachePath).listFiles()
+            ?.filter { it.isDirectory }?.map { it.name } ?: emptyList()
+        preserveRewritesBeforeClear(names)
         FileUtils.delete(
             FileUtils.getPath(downloadDir, cacheFolderName)
         )
     }
 
     fun clearCache(book: Book) {
+        preserveRewritesBeforeClear(listOf(book.getFolderName()))
         val filePath = FileUtils.getPath(downloadDir, cacheFolderName, book.getFolderName())
         FileUtils.delete(filePath)
     }
@@ -300,6 +345,51 @@ object BookHelp {
                 )
             }
         }
+    }
+
+    /** Raw cache + write token from one snapshot. Unlike a reader load, opening an editor must
+     * neither repair an EPUB cache nor materialize one just to build a draft. */
+    internal fun chapterEditCache(book: Book, chapter: BookChapter): Pair<ContentSaveToken, String?> =
+        contentSaveFence.exclusive {
+            val token = contentSaveToken(book, chapter)
+            val name = contentSaveFileName(book, chapter) ?: chapter.getFileName()
+            val file = downloadDir.getFile(cacheFolderName, token.folderName, name)
+            token to file.takeIf { it.isFile && it.length() > 0 }?.readText()
+        }
+
+    /** Commit a reader edit and its new cache name together. A title-only edit keeps the exact
+     * cache bytes (and reversal/resource markers), even when reading replacement rules are on. */
+    internal fun saveChapterEdit(
+        book: Book, original: BookChapter, token: ContentSaveToken, title: String,
+        body: String?, baseline: String, hadCache: Boolean,
+    ) = contentSaveFence.exclusive {
+        require(title.isNotBlank() && (body == null || body.isNotBlank()))
+        check(token.key == contentSaveKey(book, original) && token.folderName == book.getFolderName() && isContentSaveCurrent(token)) {
+            appCtx.getString(R.string.chapter_edit_conflict)
+        }
+        val renamed = original.copy(title = title)
+        val oldName = contentSaveFileName(book, original) ?: original.getFileName()
+        val newName = renamed.getFileName()
+        val dir = FileUtils.createFolderIfNotExist(downloadDir, cacheFolderName, book.getFolderName())
+        val old = File(dir, oldName)
+        // Conditional downloads may fill a cache without advancing its edit version.
+        val disk = old.takeIf { it.isFile && it.length() > 0 }?.readText()
+        check(if (disk == null) !hadCache else disk == baseline) {
+            appCtx.getString(R.string.chapter_edit_conflict)
+        }
+        replaceChapterEditFiles(dir, oldName, newName, body) {
+            appDb.runInTransaction {
+                val current = appDb.bookChapterDao.getChapter(original.bookUrl, original.index)
+                check(current != null && current.url == original.url && current.title == original.title) {
+                    appCtx.getString(R.string.chapter_edit_conflict)
+                }
+                if (current.title != title) appDb.bookChapterDao.update(current.copy(title = title))
+                if (body != null && book.isOnLineTxt && AppConfig.tocCountWords) {
+                    appDb.bookChapterDao.upWordCount(book.bookUrl, original.url, StringUtils.wordCountFormat(body.length))
+                }
+            }
+        }
+        contentSaveFence.replace(token.key, newName) {}
     }
 
     fun isContentReversed(book: Book, chapter: BookChapter): Boolean {

@@ -41,7 +41,7 @@ class WebTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         qsTile?.run {
-            state = if (WebService.isRun) {
+            state = if (WebService.isServing(this@WebTileService)) {
                 Tile.STATE_ACTIVE
             } else {
                 Tile.STATE_INACTIVE
@@ -52,7 +52,7 @@ class WebTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        if (WebService.isRun) {
+        if (WebService.isServing(this)) {
             WebService.stop(this)
         } else {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

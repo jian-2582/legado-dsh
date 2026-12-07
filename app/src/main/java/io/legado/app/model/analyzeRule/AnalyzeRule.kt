@@ -17,6 +17,7 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.RssArticle
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.CacheManager
+import io.legado.app.help.sourceapi.SourceBridge
 import io.legado.app.help.JsExtensions
 import io.legado.app.help.http.BackstageWebView
 import io.legado.app.help.http.CookieStore
@@ -930,6 +931,7 @@ class AnalyzeRule(
                 chainTo(topScope, sharedGlobalStateKey)
             }
         }
+        SourceBridge.bind(scope, this, sourceApiKey)
         val script = compileScriptCache(jsStr)
         val result = script.eval(scope, coroutineContext)
         return result
@@ -940,6 +942,8 @@ class AnalyzeRule(
             RhinoScriptEngine.compile(jsStr)
         }
     }
+
+    private val sourceApiKey = source?.getKey()
 
     override fun getSource(): BaseSource? {
         return source

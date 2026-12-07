@@ -22,6 +22,9 @@ import io.legado.app.base.VMBaseActivity
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.appDb
+import io.legado.app.help.CacheManager
+import io.legado.app.model.analyzeRule.AnalyzeUrl
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
@@ -94,6 +97,10 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
     private var historyFlowJob: Job? = null
     private var booksFlowJob: Job? = null
     private var precisionSearchMenuItem: MenuItem? = null
+    private var videoSortMenuItem: MenuItem? = null
+
+    /** 搜索排序入口：名称 -> 值，来自书源 ruleSearch.sort 的声明 */
+    private val videoSortOptions = LinkedHashMap<String, String>()
     private var showReadRecordMenuItem: MenuItem? = null
     private var isManualStopSearch = false
 
@@ -104,6 +111,7 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
         initOtherView()
         initData()
         receiptIntent(intent)
+        loadVideoSortOptions()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -122,6 +130,7 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
         this.menu = menu
         precisionSearchMenuItem = menu.findItem(R.id.menu_precision_search)
         precisionSearchMenuItem?.isChecked = getPrefBoolean(PreferKey.precisionSearch)
+        videoSortMenuItem = menu.findItem(R.id.menu_video_sort)
         showReadRecordMenuItem = menu.findItem(R.id.menu_show_read_record)
         showReadRecordMenuItem?.isChecked = AppConfig.showSearchReadRecord
         return super.onCompatCreateOptionsMenu(menu)
@@ -164,7 +173,65 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
             menu.setGroupCheckable(R.id.menu_group_1, true, false)
             menu.setGroupCheckable(R.id.menu_group_2, true, true)
         }
+        // 没有书源声明排序时，这一项根本不出现
+        videoSortMenuItem?.isVisible = videoSortOptions.isNotEmpty()
         return super.onMenuOpened(featureId, menu)
+    }
+
+    /**
+     * 收集书源声明的排序入口。
+     * 书源写法：ruleSearch.sort 每行 `名称=值`，值会在请求时替换 searchUrl 里的 {{sort}}。
+     */
+    private fun loadVideoSortOptions() {
+        lifecycleScope.launch {
+            val options = withContext(IO) {
+                val map = LinkedHashMap<String, String>()
+                appDb.bookSourceDao.all.forEach { source ->
+                    if (!source.enabled) return@forEach
+                    val rule = source.ruleSearch?.sort ?: return@forEach
+                    for (rawLine in rule.lines()) {
+                        val line = rawLine.trim()
+                        if (line.isEmpty()) continue
+                        val sep = line.indexOf('=')
+                        if (sep <= 0 || sep >= line.length - 1) continue
+                        val name = line.substring(0, sep).trim()
+                        val value = line.substring(sep + 1).trim()
+                        if (name.isNotEmpty() && value.isNotEmpty()) {
+                            map.putIfAbsent(name, value)
+                        }
+                    }
+                }
+                map
+            }
+            videoSortOptions.clear()
+            videoSortOptions.putAll(options)
+            videoSortMenuItem?.isVisible = videoSortOptions.isNotEmpty()
+        }
+    }
+
+    private fun showVideoSortDialog() {
+        if (videoSortOptions.isEmpty()) return
+        val names = ArrayList<String>()
+        val values = ArrayList<String>()
+        names.add(getString(R.string.video_sort_default))
+        values.add("")
+        videoSortOptions.forEach { (name, value) ->
+            names.add(name)
+            values.add(value)
+        }
+        val current = (CacheManager.getFromMemory(AnalyzeUrl.VIDEO_SORT_CACHE_KEY) as? String).orEmpty()
+        val checked = values.indexOf(current).coerceAtLeast(0)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.video_sort)
+            .setSingleChoiceItems(names.toTypedArray(), checked) { dialog, which ->
+                CacheManager.putMemory(AnalyzeUrl.VIDEO_SORT_CACHE_KEY, values[which])
+                dialog.dismiss()
+                searchView.query?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    searchView.setQuery(it, true)
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     override fun onCompatOptionsItemSelected(item: MenuItem): Boolean {
@@ -186,6 +253,7 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
                 viewModel.upAdapterLiveData.postValue("hasReadRecord")
             }
 
+            R.id.menu_video_sort -> showVideoSortDialog()
             R.id.menu_search_result_filter -> showSearchResultFilterDialog()
             R.id.menu_search_scope -> alertSearchScope()
             R.id.menu_source_manage -> startActivity<BookSourceActivity>()

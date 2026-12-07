@@ -277,7 +277,7 @@ internal suspend fun formatRuleExpression(
 ): String? {
     val matcher = AppPattern.EXP_PATTERN.matcher(text.trim())
     if (!matcher.matches()) return null
-    val body = matcher.group(1).trim()
+    val body = requireNotNull(matcher.group(1)).trim()
     val formattedBody = if (body.isEmpty()) body else formatter(body) ?: body
     return "{{$formattedBody}}"
 }

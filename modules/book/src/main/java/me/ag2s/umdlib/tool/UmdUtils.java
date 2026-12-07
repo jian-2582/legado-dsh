@@ -8,7 +8,9 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.util.Locale;
 import java.util.Random;
+import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
 import java.nio.charset.StandardCharsets;
 
@@ -61,34 +63,43 @@ public class UmdUtils {
             sTmp = Integer.toHexString(0xFF & bArr[i]);
             if (sTmp.length() < 2)
                 sb.append(0);
-            sb.append(sTmp.toUpperCase());
+            sb.append(sTmp.toUpperCase(Locale.ROOT));
         }
 
         return sb.toString();
     }
 
     /**
-     * 解压缩zip的byte[]
+     * 解压缩 zlib 格式的 byte[]。
      *
-     * @param compress zippered byte[]
-     * @return decompressed byte[]
-     * @throws Exception 解码时失败时
+     * @param compress 压缩数据
+     * @return 解压后的数据
+     * @throws DataFormatException 数据损坏、不完整或需要外部字典时
      */
-    public static byte[] decompress(byte[] compress) throws Exception {
+    public static byte[] decompress(byte[] compress) throws DataFormatException {
         Inflater inflater = new Inflater();
-        inflater.reset();
-        inflater.setInput(compress);
-
-        ByteArrayOutputStream baos = new ByteArrayOutputStream(compress.length);
-        try (baos) {
+        try {
+            inflater.setInput(compress);
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(compress.length);
             byte[] buff = new byte[BUFFER_SIZE];
             while (!inflater.finished()) {
                 int count = inflater.inflate(buff);
-                baos.write(buff, 0, count);
+                if (count > 0) {
+                    baos.write(buff, 0, count);
+                } else if (inflater.finished()) {
+                    break;
+                } else if (inflater.needsDictionary()) {
+                    throw new DataFormatException("UMD content requires an unsupported dictionary");
+                } else if (inflater.needsInput()) {
+                    throw new DataFormatException("Incomplete UMD compressed content");
+                } else {
+                    throw new DataFormatException("UMD decompression made no progress");
+                }
             }
+            return baos.toByteArray();
+        } finally {
+            inflater.end();
         }
-        inflater.end();
-        return baos.toByteArray();
     }
 
 

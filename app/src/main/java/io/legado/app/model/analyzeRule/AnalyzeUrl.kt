@@ -19,6 +19,7 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.help.CacheManager
 import io.legado.app.help.ConcurrentRateLimiter
+import io.legado.app.help.sourceapi.SourceBridge
 import io.legado.app.help.JsExtensions
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.exoplayer.ExoPlayerHelper
@@ -132,6 +133,8 @@ class AnalyzeUrl(
     var serverID: Long? = null
         private set
 
+    private val sourceApiKey = source?.getKey()
+
     init {
         coroutineContext = coroutineContext.minusKey(ContinuationInterceptor)
         val urlMatcher = paramPattern.matcher(baseUrl)
@@ -176,6 +179,13 @@ class AnalyzeUrl(
         ruleUrl = mUrl
         //执行@js,<js></js>
         analyzeJs()
+        //替换书源声明的排序占位符（未选择排序时为空，等价于没写这个占位符）
+        if (ruleUrl.contains(SORT_PLACEHOLDER)) {
+            ruleUrl = ruleUrl.replace(
+                SORT_PLACEHOLDER,
+                (CacheManager.getFromMemory(VIDEO_SORT_CACHE_KEY) as? String).orEmpty()
+            )
+        }
         //替换参数
         replaceKeyPageJs()
         //处理URL
@@ -420,6 +430,7 @@ class AnalyzeUrl(
                 chainTo(sharedScope, sharedGlobalStateKey)
             }
         }
+        SourceBridge.bind(scope, this, sourceApiKey)
         return RhinoScriptEngine.eval(jsStr, scope, coroutineContext)
     }
 
@@ -618,6 +629,34 @@ class AnalyzeUrl(
         }
     }
 
+    /** Browser media subrequests reuse the parsed proxy/DNS/TLS policy, without rerunning JS. */
+    suspend fun openMediaResponse(target: String, rangeHeaders: Map<String, String>, head: Boolean): Response {
+        val headers = LinkedHashMap(headerMap)
+        // Never forward source credentials to a different media host.
+        if (java.net.URI(target).host != java.net.URI(url).host) {
+            headers.keys.removeAll { it.equals("Cookie", true) || it.equals("Authorization", true) }
+        }
+        headers.keys.removeAll {
+            it.equals("Host", true) || it.equals("Content-Length", true) ||
+                it.equals("Range", true) || it.equals("If-Range", true) || it.equals("Accept-Encoding", true)
+        }
+        val cookie = CookieStore.getCookie(if (java.net.URI(target).host == java.net.URI(url).host) domain else NetworkUtils.getSubDomain(target))
+        if (cookie.isNotEmpty()) mergeCookies(cookie, headers["Cookie"])?.let { headers["Cookie"] = it }
+        if (enabledCookieJar) headers[CookieManager.cookieJarHeader] = "1"
+        headers.putAll(rangeHeaders)
+        // Let OkHttp decode manifests; identity also keeps byte ranges meaningful for video.
+        headers["Accept-Encoding"] = "identity"
+        return getClient().newBuilder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
+            .build().newCallResponse(0) {
+                url(target)
+                addHeaders(headers)
+                if (head) head() else get()
+            }
+    }
+
     /**
      * 返回一个errResponse
      */
@@ -814,6 +853,11 @@ class AnalyzeUrl(
     }
 
     companion object {
+        /** 书源 searchUrl 里的排序占位符，由搜索页的排序入口填充 */
+        const val SORT_PLACEHOLDER = "{{sort}}"
+
+        /** 当前选中的排序值缓存键（运行时有效） */
+        const val VIDEO_SORT_CACHE_KEY = "videoSortValue"
         val paramPattern: Pattern = Pattern.compile("\\s*,\\s*(?=\\{)")
         private val pagePattern = Pattern.compile("<(.*?)>")
         private val queryEncoder =

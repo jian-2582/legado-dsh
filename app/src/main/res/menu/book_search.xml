@@ -4,6 +4,12 @@
     tools:ignore="AlwaysShowAction">
 
     <item
+        android:id="@+id/menu_video_sort"
+        android:title="@string/video_sort"
+        app:showAsAction="never"
+        android:visible="false" />
+
+    <item
         android:id="@+id/menu_precision_search"
         android:checkable="true"
         android:title="@string/precision_search"

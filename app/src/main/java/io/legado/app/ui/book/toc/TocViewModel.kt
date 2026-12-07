@@ -10,6 +10,7 @@ import io.legado.app.constant.AppLog
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.help.book.update
+import io.legado.app.help.book.TocLock
 import io.legado.app.help.book.isPdf
 import io.legado.app.help.book.isEpub
 import io.legado.app.exception.NoStackTraceException
@@ -45,11 +46,15 @@ class TocViewModel(application: Application) : BaseViewModel(application) {
 
     fun upBookTocRule(book: Book, complete: (Throwable?) -> Unit) {
         execute {
+            // Editing the TXT TOC rule is an explicit request to parse the source again,
+            // so bypass and clear a DSH-managed TOC lock only after parsing succeeds.
+            val parsed = LocalBook.getChapterList(book, forceParse = true)
             book.update()
-            LocalBook.getChapterList(book).let {
+            parsed.let {
                 appDb.bookChapterDao.delByBook(book.bookUrl)
                 appDb.bookChapterDao.insert(*it.toTypedArray())
                 book.update()
+                TocLock.unlock(book.bookUrl)
                 ReadBook.onChapterListUpdated(book)
                 bookData.postValue(book)
             }

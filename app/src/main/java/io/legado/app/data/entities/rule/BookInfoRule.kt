@@ -21,7 +21,14 @@ data class BookInfoRule(
     var tocUrl: String? = null,
     var wordCount: String? = null,
     var canReName: String? = null,
-    var downloadUrls: String? = null
+    var downloadUrls: String? = null,
+    /**
+     * 相关视频（视频书源专用，选填）。
+     * 返回 JSON 数组 [{"name":"标题","url":"详情页地址","cover":"封面(选填)"}]，
+     * 或每行一条 `标题|地址`。解析结果存进 book.variable 的 videoRelated 键，
+     * 播放页目录里会显示并可跳转播放。留空则不显示相关视频入口。
+     */
+    var related: String? = null
 ) : Parcelable {
 
     companion object {

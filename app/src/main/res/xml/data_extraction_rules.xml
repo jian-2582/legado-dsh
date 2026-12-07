@@ -7,6 +7,15 @@
         <exclude
             domain="sharedpref"
             path="js_source_api_credentials.xml.bak" />
+        <exclude domain="file" path="runtime" />
+        <exclude domain="file" path="runtime.reset" />
+        <exclude domain="file" path="runtime-keep" />
+        <exclude domain="file" path="phone-adb" />
+        <exclude domain="file" path="self-update-v1" />
+        <exclude domain="sharedpref" path="FlutterSecureStorage.xml" />
+        <exclude domain="sharedpref" path="FlutterSecureStorage.xml.bak" />
+        <exclude domain="sharedpref" path="FlutterSecureStorageKeyStorage.xml" />
+        <exclude domain="sharedpref" path="FlutterSecureStorageKeyStorage.xml.bak" />
     </cloud-backup>
     <device-transfer>
         <exclude
@@ -15,5 +24,14 @@
         <exclude
             domain="sharedpref"
             path="js_source_api_credentials.xml.bak" />
+        <exclude domain="file" path="runtime" />
+        <exclude domain="file" path="runtime.reset" />
+        <exclude domain="file" path="runtime-keep" />
+        <exclude domain="file" path="phone-adb" />
+        <exclude domain="file" path="self-update-v1" />
+        <exclude domain="sharedpref" path="FlutterSecureStorage.xml" />
+        <exclude domain="sharedpref" path="FlutterSecureStorage.xml.bak" />
+        <exclude domain="sharedpref" path="FlutterSecureStorageKeyStorage.xml" />
+        <exclude domain="sharedpref" path="FlutterSecureStorageKeyStorage.xml.bak" />
     </device-transfer>
 </data-extraction-rules>

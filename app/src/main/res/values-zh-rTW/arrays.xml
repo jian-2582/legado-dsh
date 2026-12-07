@@ -70,6 +70,10 @@
         <item>icon4</item>
         <item>icon5</item>
         <item>icon6</item>
+        <item>DSH · 霧藍</item>
+        <item>DSH · 夜幕</item>
+        <item>DSH · 霜白</item>
+        <item>DSH · 墨</item>
     </string-array>
 
     <string-array name="chinese_mode">

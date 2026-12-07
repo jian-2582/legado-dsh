@@ -26,6 +26,7 @@ import io.legado.app.help.HighlightStyle
 import io.legado.app.help.HighlightTextBuilder
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentSaveToken
+import io.legado.app.help.book.TocLock
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.isImage
 import io.legado.app.help.book.isLocal
@@ -1822,6 +1823,8 @@ object ReadBook : CoroutineScope by MainScope() {
     fun upToc() {
         val bookSource = bookSource ?: return
         val book = book ?: return
+        // 目录被 AI 扩写/编辑接管后，预下载的后台「检查新章」不能联网覆盖 chapters 表。
+        if (TocLock.isLocked(book.bookUrl)) return
         if (!book.canUpdate) return
         if (chapterSize - durChapterIndex - 1 >= 3) return
         if (System.currentTimeMillis() - book.lastCheckTime < 600000) return

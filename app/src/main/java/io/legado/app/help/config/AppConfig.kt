@@ -1,7 +1,9 @@
 package io.legado.app.help.config
 
+import io.github.ccch1mneyyy.dsh_app.runtime.LegadoMcpGuest
 import android.content.Context.MODE_PRIVATE
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import android.os.Build
 import io.legado.app.BuildConfig
 import io.legado.app.constant.AppConst
@@ -582,16 +584,14 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
             .getString(JS_SOURCE_API_TOKEN, null)
         set(value) {
             val normalizedValue = normalizeJsSourceApiToken(value)
-            appCtx.getSharedPreferences(JS_SOURCE_API_PREFS, MODE_PRIVATE)
-                .edit()
-                .apply {
-                    if (normalizedValue == null) {
-                        remove(JS_SOURCE_API_TOKEN)
-                    } else {
-                        putString(JS_SOURCE_API_TOKEN, normalizedValue)
-                    }
+            // Persist the API credential before startup exposes the authenticated endpoint.
+            appCtx.getSharedPreferences(JS_SOURCE_API_PREFS, MODE_PRIVATE).edit(commit = true) {
+                if (normalizedValue == null) {
+                    remove(JS_SOURCE_API_TOKEN)
+                } else {
+                    putString(JS_SOURCE_API_TOKEN, normalizedValue)
                 }
-                .commit()
+            }
         }
 
     var tocUiUseReplace: Boolean
@@ -1132,6 +1132,10 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
 }
 
 internal fun normalizeJsSourceApiToken(value: String?): String? {
-    return value?.trim()?.takeIf { it.isNotEmpty() }
+    val token = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    require(LegadoMcpGuest.isValidToken(token)) {
+        "Access token must contain printable ASCII characters"
+    }
+    return token
 }
 

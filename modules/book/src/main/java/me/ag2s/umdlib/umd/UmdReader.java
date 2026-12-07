@@ -29,6 +29,9 @@ public class UmdReader {
     public synchronized UmdBook read(InputStream inputStream) throws Exception {
 
         book = new UmdBook();
+        _AdditionalCheckNumber = 0;
+        _TotalContentLen = 0;
+        end = false;
         this.inputStream = inputStream;
         StreamReader reader = new StreamReader(inputStream);
         UmdHeader umdHeader = new UmdHeader();
@@ -37,33 +40,44 @@ public class UmdReader {
             throw new IOException("Wrong header");
         }
         short num1 = -1;
-        byte ch = reader.readByte();
+        int ch = reader.readUnsignedByteOrEof();
         while (ch == 35) {
             //int num2=reader.readByte();
             short segType = reader.readShortLe();
             byte segFlag = reader.readByte();
             short len = (short) (reader.readUint8() - 5);
 
-            System.out.println("块标识:" + segType);
             //short length1 = reader.readByte();
+            if (len < 0) throw new IOException("Invalid UMD section length: " + (len + 5));
+            long sectionStart = reader.getOffset();
             readSection(segType, segFlag, len, reader, umdHeader);
+            finishSection(reader, sectionStart, len);
 
             if ((int) segType == 241 || (int) segType == 10) {
                 segType = num1;
             }
-            for (ch = reader.readByte(); ch == 36; ch = reader.readByte()) {
+            for (ch = reader.readUnsignedByteOrEof(); ch == 36; ch = reader.readUnsignedByteOrEof()) {
                 //int num3 = reader.readByte();
-                System.out.println(ch);
                 int additionalCheckNumber = reader.readIntLe();
-                int length2 = (reader.readIntLe() - 9);
+                int recordLength = reader.readIntLe();
+                if (recordLength < 9) throw new IOException("Invalid UMD additional section length: " + recordLength);
+                int length2 = recordLength - 9;
+                long additionalStart = reader.getOffset();
                 readAdditionalSection(segType, additionalCheckNumber, length2, reader);
+                finishSection(reader, additionalStart, length2);
             }
             num1 = segType;
 
         }
-        System.out.println(book.getHeader().toString());
         return book;
 
+    }
+
+    /** Every record owns its declared payload, including records we do not interpret. */
+    private static void finishSection(StreamReader reader, long start, int length) throws IOException {
+        long consumed = reader.getOffset() - start;
+        if (consumed > length) throw new IOException("UMD section exceeds its declared length");
+        reader.skip((int) (length - consumed));
     }
 
     private void readAdditionalSection(short segType, int additionalCheckNumber, int length, StreamReader reader) throws Exception {
@@ -75,7 +89,7 @@ public class UmdReader {
                 //this._TotalImageList.Add((object) Image.FromStream((Stream) new MemoryStream(reader.ReadBytes((int) length))));
                 break;
             case 129:
-                reader.readBytes(length);
+                reader.skip(length);
                 break;
             case 130:
                 //byte[] covers = reader.readBytes(length);
@@ -83,18 +97,13 @@ public class UmdReader {
                 //this._Book.Cover = BitmapImage.FromStream((Stream) new MemoryStream(reader.ReadBytes((int) length)));
                 break;
             case 131:
-                System.out.println(length / 4);
                 book.setNum(length / 4);
                 for (int i = 0; i < length / 4; ++i) {
                     book.getChapters().addContentLength(reader.readIntLe());
                 }
                 break;
             case 132:
-                //System.out.println(length/4);
-                System.out.println(_AdditionalCheckNumber);
-                System.out.println(additionalCheckNumber);
                 if (this._AdditionalCheckNumber != additionalCheckNumber) {
-                    System.out.println(length);
                     book.getChapters().contents.write(UmdUtils.decompress(reader.readBytes(length)));
                     book.getChapters().contents.flush();
                     break;
@@ -102,7 +111,6 @@ public class UmdReader {
                     for (int i = 0; i < book.getNum(); i++) {
                         short len = reader.readUint8();
                         byte[] title = reader.readBytes(len);
-                        //System.out.println(UmdUtils.unicodeBytesToString(title));
                         book.getChapters().addTitle(title);
                     }
                 }
@@ -123,53 +131,42 @@ public class UmdReader {
             case 1://umd文件头 DCTS_CMD_ID_VERSION
                 header.setUmdType(reader.readByte());
                 reader.readBytes(2);//Random 2
-                System.out.println("UMD文件类型:" + header.getUmdType());
                 break;
             case 2://文件标题 DCTS_CMD_ID_TITLE
                 header.setTitle(UmdUtils.unicodeBytesToString(reader.readBytes(length)));
-                System.out.println("文件标题:" + header.getTitle());
                 break;
             case 3://作者
                 header.setAuthor(UmdUtils.unicodeBytesToString(reader.readBytes(length)));
-                System.out.println("作者:" + header.getAuthor());
                 break;
             case 4://年
                 header.setYear(UmdUtils.unicodeBytesToString(reader.readBytes(length)));
-                System.out.println("年:" + header.getYear());
                 break;
             case 5://月
                 header.setMonth(UmdUtils.unicodeBytesToString(reader.readBytes(length)));
-                System.out.println("月:" + header.getMonth());
                 break;
             case 6://日
                 header.setDay(UmdUtils.unicodeBytesToString(reader.readBytes(length)));
-                System.out.println("日:" + header.getDay());
                 break;
             case 7://小说类型
                 header.setBookType(UmdUtils.unicodeBytesToString(reader.readBytes(length)));
-                System.out.println("小说类型:" + header.getBookType());
                 break;
             case 8://出版商
                 header.setBookMan(UmdUtils.unicodeBytesToString(reader.readBytes(length)));
-                System.out.println("出版商:" + header.getBookMan());
                 break;
             case 9:// 零售商
                 header.setShopKeeper(UmdUtils.unicodeBytesToString(reader.readBytes(length)));
-                System.out.println("零售商:" + header.getShopKeeper());
                 break;
             case 10://CONTENT ID
-                System.out.println("CONTENT ID:" + reader.readHex(length));
+                reader.skip(length);
                 break;
             case 11:
                 //内容长度 DCTS_CMD_ID_FILE_LENGTH
                 _TotalContentLen = reader.readIntLe();
                 book.getChapters().setTotalContentLen(_TotalContentLen);
-                System.out.println("内容长度:" + _TotalContentLen);
                 break;
             case 12://UMD文件结束
                 end = true;
                 int num2 = reader.readIntLe();
-                System.out.println("整个文件长度" + num2);
                 break;
             case 13:
                 break;
@@ -182,11 +179,9 @@ public class UmdReader {
             case 129://正文
             case 131://章节偏移
                 _AdditionalCheckNumber = reader.readIntLe();
-                System.out.println("章节偏移:" + _AdditionalCheckNumber);
                 break;
             case 132://章节标题，正文
                 _AdditionalCheckNumber = reader.readIntLe();
-                System.out.println("章节标题，正文:" + _AdditionalCheckNumber);
                 break;
             case 130://封面（jpg）
                 int num4 = reader.readByte();
@@ -200,8 +195,7 @@ public class UmdReader {
             case 240://CDS KEY
                 break;
             case 241://许可证(LICENCE KEY)
-                //System.out.println("整个文件长度" + length);
-                System.out.println("许可证(LICENCE KEY):" + reader.readHex(16));
+                reader.skip(16);
                 break;
             default:
                 if (length > 0) {

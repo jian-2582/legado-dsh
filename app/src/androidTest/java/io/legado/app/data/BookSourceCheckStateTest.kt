@@ -21,7 +21,7 @@ class BookSourceCheckStateTest {
     private val name = "source-check-${UUID.randomUUID()}"
     private var database: AppDatabase? = null
     @get:Rule val helper = MigrationTestHelper(
-        InstrumentationRegistry.getInstrumentation(), AppDatabase::class.java.canonicalName,
+        InstrumentationRegistry.getInstrumentation(), AppDatabase::class.java.name,
         FrameworkSQLiteOpenHelperFactory(),
     )
 

@@ -21,7 +21,15 @@ data class SearchRule(
     override var updateTime: String? = null,
     override var bookUrl: String? = null,
     override var coverUrl: String? = null,
-    override var wordCount: String? = null
+    override var wordCount: String? = null,
+    /**
+     * 搜索排序入口（选填）。每行一条 `名称=值`，例如：
+     *   最新=new
+     *   最热=hot
+     * 搜索时会把 searchUrl 里的 {{sort}} 换成选中的值；
+     * 书源没有声明 sort、或 searchUrl 里没有 {{sort}} 时，这排入口不会出现。
+     */
+    var sort: String? = null
 ) : BookListRule, Parcelable {
 
     companion object {

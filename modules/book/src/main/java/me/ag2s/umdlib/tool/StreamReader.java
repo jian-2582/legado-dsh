@@ -1,134 +1,110 @@
 package me.ag2s.umdlib.tool;
 
-
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Objects;
 
+/** Reads complete UMD fields and tracks the bytes actually consumed. */
 public class StreamReader {
     private final InputStream is;
-
-    public long getOffset() {
-        return offset;
-    }
-
-    public void setOffset(long offset) {
-        this.offset = offset;
-    }
-
-    public long getSize() {
-        return size;
-    }
-
-    public void setSize(long size) {
-        this.size = size;
-    }
-
     private long offset;
     private long size;
 
-    private void incCount(int value) {
-        int temp = (int) (offset + value);
-        if (temp < 0) {
-            temp = Integer.MAX_VALUE;
-        }
-        offset = temp;
+    public StreamReader(InputStream inputStream) throws IOException {
+        this.is = Objects.requireNonNull(inputStream, "inputStream");
     }
 
-    public StreamReader(InputStream inputStream) throws IOException {
-        this.is = inputStream;
-        //this.size=inputStream.getChannel().size();
+    public long getOffset() { return offset; }
+    public void setOffset(long offset) { this.offset = offset; }
+    public long getSize() { return size; }
+    public void setSize(long size) { this.size = size; }
+
+    /** Record boundaries may end at EOF; data fields use the strict methods below. */
+    public int readUnsignedByteOrEof() throws IOException {
+        int value = is.read();
+        if (value >= 0) offset++;
+        return value;
     }
 
     public short readUint8() throws IOException {
-        byte[] b = new byte[1];
-        is.read(b);
-        incCount(1);
-        return (short) ((b[0] & 0xFF));
-
+        int value = readUnsignedByteOrEof();
+        if (value < 0) throw unexpectedEnd();
+        return (short) value;
     }
 
     public byte readByte() throws IOException {
-        byte[] b = new byte[1];
-        is.read(b);
-        incCount(1);
-        return b[0];
+        return (byte) readUint8();
     }
 
     public byte[] readBytes(int len) throws IOException {
-        if (len < 0) {
-            System.out.println(len);
-            throw new IllegalArgumentException("Length must > 0: " + len);
-        }
-        if (len==0){
-            return null;
-        }
-        byte[] b = new byte[len];
-        is.read(b);
-        incCount(len);
-        return b;
+        if (len < 0) throw new IllegalArgumentException("Length must be >= 0: " + len);
+        return read(new byte[len]);
     }
 
     public String readHex(int len) throws IOException {
-        if (len < 1) {
-            System.out.println(len);
-            throw new IllegalArgumentException("Length must > 0: " + len);
-        }
-        byte[] b = new byte[len];
-        is.read(b);
-        incCount(len);
-        return UmdUtils.toHex(b);
+        if (len < 1) throw new IllegalArgumentException("Length must be > 0: " + len);
+        return UmdUtils.toHex(readBytes(len));
     }
 
     public short readShort() throws IOException {
-        byte[] b = new byte[2];
-        is.read(b);
-        incCount(2);
-        short x = (short) (((b[0] & 0xFF) << 8) | ((b[1] & 0xFF) << 0));
-        return x;
+        byte[] b = readBytes(2);
+        return (short) ((b[0] & 0xff) << 8 | (b[1] & 0xff));
     }
 
     public short readShortLe() throws IOException {
-        byte[] b = new byte[2];
-        is.read(b);
-        incCount(2);
-        short x = (short) (((b[1] & 0xFF) << 8) | ((b[0] & 0xFF) << 0));
-        return x;
+        byte[] b = readBytes(2);
+        return (short) ((b[1] & 0xff) << 8 | (b[0] & 0xff));
     }
 
     public int readInt() throws IOException {
-        byte[] b = new byte[4];
-        is.read(b);
-        incCount(4);
-        int x = ((b[0] & 0xFF) << 24) | ((b[1] & 0xFF) << 16) |
-                ((b[2] & 0xFF) << 8) | ((b[3] & 0xFF) << 0);
-        return x;
+        byte[] b = readBytes(4);
+        return (b[0] & 0xff) << 24 | (b[1] & 0xff) << 16 | (b[2] & 0xff) << 8 | (b[3] & 0xff);
     }
 
     public int readIntLe() throws IOException {
-        byte[] b = new byte[4];
-        is.read(b);
-        incCount(4);
-        int x = ((b[3] & 0xFF) << 24) | ((b[2] & 0xFF) << 16) |
-                ((b[1] & 0xFF) << 8) | ((b[0] & 0xFF) << 0);
-        return x;
+        byte[] b = readBytes(4);
+        return (b[3] & 0xff) << 24 | (b[2] & 0xff) << 16 | (b[1] & 0xff) << 8 | (b[0] & 0xff);
     }
 
     public void skip(int len) throws IOException {
-        readBytes(len);
+        if (len < 0) throw new IllegalArgumentException("Length must be >= 0: " + len);
+        long remaining = len;
+        while (remaining > 0) {
+            long skipped = is.skip(remaining);
+            if (skipped > 0) {
+                offset += skipped;
+                remaining -= skipped;
+            } else {
+                readByte();
+                remaining--;
+            }
+        }
     }
 
-
     public byte[] read(byte[] b) throws IOException {
-        is.read(b);
-        incCount(b.length);
-        return b;
+        return read(b, 0, b.length);
     }
 
     public byte[] read(byte[] b, int off, int len) throws IOException {
-        is.read(b, off, len);
-        incCount(len);
+        if (off < 0 || len < 0 || off > b.length - len) throw new IndexOutOfBoundsException();
+        int consumed = 0;
+        while (consumed < len) {
+            int count = is.read(b, off + consumed, len - consumed);
+            if (count < 0) throw unexpectedEnd();
+            if (count == 0) {
+                // Some stream adapters return zero temporarily; make progress without spinning.
+                b[off + consumed] = readByte();
+                consumed++;
+            } else {
+                offset += count;
+                consumed += count;
+            }
+        }
         return b;
     }
 
-
+    private EOFException unexpectedEnd() {
+        return new EOFException("Unexpected end of UMD input at byte " + offset);
+    }
 }

@@ -75,6 +75,16 @@
         app:allowDividerBelow="false"
         app:iconSpaceReserved="false" />
 
+    <!-- 内嵌的 DSH Go：同一 APK 里的 AI agent 界面。
+         agent 通过本机 1122/1236 端口读写书架、目录与正文。 -->
+    <io.legado.app.lib.prefs.Preference
+        android:icon="@drawable/ic_cfg_web"
+        android:key="dshAssistant"
+        android:summary="@string/dsh_assistant_desc"
+        android:title="@string/dsh_assistant"
+        app:allowDividerBelow="false"
+        app:iconSpaceReserved="false" />
+
     <io.legado.app.lib.prefs.PreferenceCategory
         android:title="@string/setting"
         app:allowDividerAbove="false"

@@ -4,10 +4,19 @@ import fi.iki.elonen.NanoWSD
 import io.legado.app.api.controller.BookSourceController
 import io.legado.app.service.WebService
 import io.legado.app.web.socket.*
+import io.legado.app.web.dsh.DshWebGateway
+import io.legado.app.web.dsh.DshProxyWebSocket
 
 class WebSocketServer(serverPort: Int) : NanoWSD(serverPort) {
 
     override fun serve(session: IHTTPSession): Response {
+        if (!isWebsocketRequested(session)) return DshWebGateway.serve(session)
+        if (session.uri == "/api/remote.mux") {
+            if (!DshWebGateway.authorized(session)) {
+                return DshWebGateway.error(Response.Status.UNAUTHORIZED, "请从阅读网页重新连接 DSH")
+            }
+            return super.serve(session)
+        }
         if (isWebsocketRequested(session)) {
             if (session.uri !in WEBSOCKET_ROUTES) {
                 return newFixedLengthResponse(
@@ -33,6 +42,7 @@ class WebSocketServer(serverPort: Int) : NanoWSD(serverPort) {
     override fun openWebSocket(handshake: IHTTPSession): WebSocket? {
         WebService.serve()
         return when (handshake.uri) {
+            "/api/remote.mux" -> DshProxyWebSocket(handshake)
             "/bookSourceDebug" -> {
                 BookSourceDebugWebSocket(handshake)
             }

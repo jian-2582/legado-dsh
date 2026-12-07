@@ -89,10 +89,7 @@ suspend fun BookSource.exploreKinds(): List<ExploreKind> {
                         kinds.addAll(it)
                     }
                 } else {
-                    ruleStr.split("(&&|\n)+".toRegex()).forEach { kindStr ->
-                        val kindCfg = kindStr.split("::")
-                        kinds.add(ExploreKind(kindCfg.first(), kindCfg.getOrNull(1)))
-                    }
+                    kinds.addAll(parseExploreKindTree(ruleStr))
                 }
             }.onFailure {
                 kinds.add(ExploreKind("ERROR:${it.localizedMessage}", it.stackTraceToString()))
@@ -118,6 +115,60 @@ suspend fun BookSource.clearExploreKindsCache() {
         aCache.remove(exploreKindsKey)
         exploreKindsMap.remove(exploreKindsKey)
     }
+}
+
+/**
+ * 把纯文本发现规则解析成树。
+ *
+ * 语法（`>` 的个数即层级，单行 `&&` 同样适用）：
+ * ```
+ * 玄幻::https://a.com/x
+ * >异世::https://a.com/y
+ * >>少年::https://a.com/z
+ * 都市::https://a.com/d
+ * ```
+ * - 没有 `>` 的行是一级分类；
+ * - `>` 后面不写 `::url` 时，该节点就是纯分组；
+ * - 标题本身要以 `>` 开头时写 `\>`；
+ * - 老书源（一个 `>` 都没有）解析结果与旧逻辑完全一致，`children` 全为 null。
+ *
+ * 层级跳跃（如从一级直接写 `>>`）按「挂到最近父级」容错，不生成空壳节点。
+ */
+private val exploreKindPrefixRegex = Regex("^(>+)\\s*(.*)$")
+
+private fun parseExploreKindTree(rule: String): List<ExploreKind> {
+    class MutableKind(val title: String, val url: String?) {
+        val children = mutableListOf<MutableKind>()
+        fun build(): ExploreKind = ExploreKind(
+            title = title,
+            url = url,
+            type = if (url.isNullOrBlank()) ExploreKind.Type.group else ExploreKind.Type.url,
+            children = children.takeIf { it.isNotEmpty() }?.map { it.build() }
+        )
+    }
+
+    val roots = mutableListOf<MutableKind>()
+    val stack = ArrayDeque<MutableKind>()
+    rule.split("(&&|\n)+".toRegex()).forEach { raw ->
+        val line = raw.trim()
+        if (line.isEmpty()) return@forEach
+        val match = exploreKindPrefixRegex.find(line)
+        val level = match?.groupValues?.get(1)?.length ?: 0
+        val body = (match?.groupValues?.get(2) ?: line).trim()
+        if (body.isEmpty()) return@forEach
+        // 标题真的以 > 开头时用 \> 转义
+        val text = if (body.startsWith("\\>")) body.substring(1) else body
+        val cfg = text.split("::")
+        val title = cfg.first().trim()
+        if (title.isEmpty()) return@forEach
+        val url = cfg.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+        val node = MutableKind(title, url)
+        val target = level.coerceAtMost(stack.size)
+        while (stack.size > target) stack.removeLast()
+        if (stack.isEmpty()) roots.add(node) else stack.last().children.add(node)
+        stack.addLast(node)
+    }
+    return roots.map { it.build() }
 }
 
 fun BookSource.exploreKindsJson(): String {

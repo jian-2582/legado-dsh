@@ -21,7 +21,7 @@ class BookMemoTest {
     private val name = "book-memo-${UUID.randomUUID()}"
     private var database: AppDatabase? = null
     @get:Rule val helper = MigrationTestHelper(
-        InstrumentationRegistry.getInstrumentation(), AppDatabase::class.java.canonicalName,
+        InstrumentationRegistry.getInstrumentation(), AppDatabase::class.java.name,
         FrameworkSQLiteOpenHelperFactory(),
     )
 

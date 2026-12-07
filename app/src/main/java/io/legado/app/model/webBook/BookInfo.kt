@@ -6,7 +6,10 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookSource
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.isVideo
 import io.legado.app.help.book.isWebFile
+import io.legado.app.help.book.parseVideoRelated
+import io.legado.app.help.book.saveVideoRelated
 import io.legado.app.model.Debug
 import io.legado.app.model.analyzeRule.AnalyzeRule
 import io.legado.app.model.analyzeRule.AnalyzeRule.Companion.setCoroutineContext
@@ -171,6 +174,20 @@ object BookInfo {
                     bookSource.bookSourceUrl,
                     "└" + TextUtils.join("，\n", book.downloadUrls!!)
                 )
+            }
+        }
+        // 相关视频（视频书源选填）：解析结果存进 book.variable，播放页目录里展示
+        if (book.isVideo) {
+            currentCoroutineContext().ensureActive()
+            Debug.log(bookSource.bookSourceUrl, "┌获取相关视频")
+            try {
+                val relatedRaw = analyzeRule.getString(infoRule.related)
+                val relatedItems = parseVideoRelated(relatedRaw, redirectUrl)
+                book.saveVideoRelated(relatedItems)
+                Debug.log(bookSource.bookSourceUrl, "└${relatedItems.size} 条")
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                Debug.log(bookSource.bookSourceUrl, "└${e.localizedMessage}")
             }
         }
     }

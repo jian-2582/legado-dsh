@@ -6,6 +6,7 @@ import androidx.annotation.Keep
 import androidx.appcompat.app.AppCompatActivity
 import cn.hutool.core.codec.Base64
 import cn.hutool.core.util.HexUtil
+import com.script.rhino.ExplicitJsProperties
 import com.script.rhino.rhinoContext
 import com.script.rhino.rhinoContextOrNull
 import io.legado.app.constant.AppConst
@@ -21,6 +22,7 @@ import io.legado.app.help.http.CookieManager.cookieJarHeader
 import io.legado.app.help.http.CookieStore
 import io.legado.app.help.http.SSLHelper
 import io.legado.app.help.http.StrResponse
+import io.legado.app.help.sourceapi.SourceBridge
 import io.legado.app.help.source.SourceHelp
 import io.legado.app.help.source.SourceVerificationHelp
 import io.legado.app.help.source.shouldSuppressSourceNavigation
@@ -122,7 +124,36 @@ internal fun parseJsRequestHeaders(headers: Any?): Map<String, String> {
  */
 @Keep
 @Suppress("unused")
-interface JsExtensions : JsEncodeUtils {
+interface JsExtensions : JsEncodeUtils, ExplicitJsProperties {
+
+    override fun isExplicitJsProperty(name: String): Boolean = when (name) {
+        "font", "sign", "image", "dom", "crypto", "store", "modules" -> true
+        else -> false
+    }
+
+    // Rhino-only: these are not WebView @JavascriptInterface methods.
+    val modules: Scriptable get() = SourceBridge.current(this).modules
+    val font: Scriptable get() = SourceBridge.current(this).font
+    val sign: Scriptable get() = SourceBridge.current(this).sign
+    val image: Scriptable get() = SourceBridge.current(this).image
+    val dom: Scriptable get() = SourceBridge.current(this).dom
+    val crypto: Scriptable get() = SourceBridge.current(this).crypto
+    val store: Scriptable get() = SourceBridge.current(this).store
+    fun getCapabilities(): Scriptable = SourceBridge.current(this).capabilities()
+    fun request(method: String, url: String): Scriptable = request(method, url, null, null, null)
+    fun request(method: String, url: String, headers: Any?): Scriptable = request(method, url, headers, null, null)
+    fun request(method: String, url: String, headers: Any?, body: Any?): Scriptable = request(method, url, headers, body, null)
+    fun request(method: String, url: String, headers: Any?, body: Any?, opts: Any?): Scriptable =
+        SourceBridge.current(this).request(method, url, headers, body, opts)
+    fun requestAsync(method: String, url: String): Scriptable = requestAsync(method, url, null, null, null)
+    fun requestAsync(method: String, url: String, headers: Any?): Scriptable = requestAsync(method, url, headers, null, null)
+    fun requestAsync(method: String, url: String, headers: Any?, body: Any?): Scriptable = requestAsync(method, url, headers, body, null)
+    fun requestAsync(method: String, url: String, headers: Any?, body: Any?, opts: Any?): Scriptable =
+        SourceBridge.current(this).requestAsync(method, url, headers, body, opts)
+    fun requestAll(requests: Any?): Scriptable = requestAll(requests, null)
+    fun requestAll(requests: Any?, opts: Any?): Scriptable = SourceBridge.current(this).requestAll(requests, opts)
+    fun log(level: String, msg: Any?): Any? = SourceBridge.current(this).log(level, msg)
+    fun perf(name: String): Scriptable = SourceBridge.current(this).perf(name)
 
     fun getSource(): BaseSource?
     fun getTag(): String?

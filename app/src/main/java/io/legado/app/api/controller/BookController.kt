@@ -12,6 +12,7 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.CacheManager
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.TocLock
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.update
@@ -151,6 +152,12 @@ object BookController {
             }
             val book = appDb.bookDao.getBook(bookUrl)
                 ?: return returnData.setErrorMsg("未在数据库找到对应书籍，请先添加")
+            // 目录已被 AI 扩写/编辑接管时，/refreshToc 不再联网覆盖：
+            // 只把数据库里那份目录原样返回。要恢复书源原目录，
+            // 先用 legado_toc_lock action=unlock 解锁，再调本接口。
+            if (TocLock.isLocked(bookUrl)) {
+                return returnData.setData(appDb.bookChapterDao.getChapterList(bookUrl))
+            }
             if (book.isLocal) {
                 val toc = LocalBook.getChapterList(book)
                 appDb.bookChapterDao.delByBook(book.bookUrl)

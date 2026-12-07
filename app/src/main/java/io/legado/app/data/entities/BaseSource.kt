@@ -19,6 +19,7 @@ import io.legado.app.help.http.CookieStore
 import io.legado.app.help.source.clearExploreKindsCache
 import io.legado.app.help.source.getShareScope
 import io.legado.app.help.source.getSharedGlobalStateKey
+import io.legado.app.help.sourceapi.SourceBridge
 import io.legado.app.model.SharedJsScope
 import io.legado.app.model.SharedJsScope.remove
 import io.legado.app.model.jsSource.JsSourceEngine
@@ -412,6 +413,7 @@ interface BaseSource : JsExtensions {
      */
     @Throws(Exception::class)
     fun evalJS(jsStr: String, bindingsConfig: ScriptBindings.() -> Unit = {}): Any? {
+        val sourceApiKey = getKey()
         val bindings = buildScriptBindings { bindings ->
             bindings["java"] = this
             bindings["source"] = this
@@ -430,6 +432,7 @@ interface BaseSource : JsExtensions {
                 chainTo(sharedScope, sharedGlobalStateKey)
             }
         }
+        SourceBridge.bindConfiguredHost(scope, sourceApiKey)
         return RhinoScriptEngine.eval(jsStr, scope)
     }
 }

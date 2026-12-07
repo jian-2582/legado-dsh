@@ -36,12 +36,14 @@ import kotlin.math.min
 
 class SearchModel(private val scope: CoroutineScope, private val callBack: CallBack) {
     val threadCount = AppConfig.threadCount
+    private val searchConcurrency = min(threadCount.coerceAtLeast(1), MAX_SEARCH_CONCURRENCY)
     private var searchPool: ExecutorCoroutineDispatcher? = null
     private var mSearchId = 0L
     private var searchPage = 1
     private var searchKey: String = ""
     private var bookSourceParts = emptyList<BookSourcePart>()
     private var searchBooks = arrayListOf<SearchBook>()
+    private val resultAccumulator = SearchResultAccumulator()
     private val pageOwner = SearchPageOwner()
     private var workingState = MutableStateFlow(true)
     private val activeProgress = AtomicReference<SearchProgressReporter?>()
@@ -50,7 +52,7 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
     private fun initSearchPool() {
         searchPool?.close()
         searchPool = Executors
-            .newFixedThreadPool(min(threadCount, AppConst.MAX_THREAD)).asCoroutineDispatcher()
+            .newFixedThreadPool(min(searchConcurrency, AppConst.MAX_THREAD)).asCoroutineDispatcher()
     }
 
     fun search(searchId: Long, key: String) {
@@ -65,6 +67,7 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
                     close()
                 }
                 searchBooks.clear()
+                resultAccumulator.clear()
                 bookSourceParts = callBack.getSearchScope().getBookSourceParts()
                 if (bookSourceParts.isEmpty()) {
                     callBack.onSearchCancel(NoStackTraceException("启用书源为空"))
@@ -103,7 +106,7 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
                 }
             }.onStart {
                 progress.start(callBack::onSearchStart)
-            }.mapParallelSafe(threadCount) {
+            }.mapParallelSafe(searchConcurrency) {
                 try {
                     withTimeout(30000L) {
                         WebBook.searchBookAwait(
@@ -152,84 +155,12 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
 
     private suspend fun mergeItems(newDataS: List<SearchBook>, precision: Boolean, key: String) {
         if (newDataS.isNotEmpty()) {
-            val copyData = ArrayList(searchBooks)
-            val equalData = arrayListOf<SearchBook>()
-            val containsData = arrayListOf<SearchBook>()
-            val tagsData = arrayListOf<SearchBook>()
-            val otherData = arrayListOf<SearchBook>()
-            copyData.forEach {
+            newDataS.forEach { book ->
                 currentCoroutineContext().ensureActive()
-                if (it.name == key || it.author == key) {
-                    equalData.add(it)
-                } else if (it.kind?.contains(key) == true) {
-                    tagsData.add(it)
-                } else if (it.name.contains(key) || it.author.contains(key)) {
-                    containsData.add(it)
-                } else {
-                    otherData.add(it)
-                }
-            }
-            newDataS.forEach { nBook ->
-                currentCoroutineContext().ensureActive()
-                if (nBook.name == key || nBook.author == key) {
-                    var hasSame = false
-                    equalData.forEach { pBook ->
-                        currentCoroutineContext().ensureActive()
-                        if (pBook.name == nBook.name && pBook.author == nBook.author) {
-                            pBook.addOrigin(nBook.origin)
-                            hasSame = true
-                        }
-                    }
-                    if (!hasSame) {
-                        equalData.add(nBook)
-                    }
-                } else if (nBook.kind?.contains(key) == true) {
-                    var hasSame = false
-                    tagsData.forEach { pBook ->
-                        currentCoroutineContext().ensureActive()
-                        if (pBook.name == nBook.name && pBook.author == nBook.author) {
-                            pBook.addOrigin(nBook.origin)
-                            hasSame = true
-                        }
-                    }
-                    if (!hasSame) {
-                        tagsData.add(nBook)
-                    }
-                } else if (nBook.name.contains(key) || nBook.author.contains(key)) {
-                    var hasSame = false
-                    containsData.forEach { pBook ->
-                        currentCoroutineContext().ensureActive()
-                        if (pBook.name == nBook.name && pBook.author == nBook.author) {
-                            pBook.addOrigin(nBook.origin)
-                            hasSame = true
-                        }
-                    }
-                    if (!hasSame) {
-                        containsData.add(nBook)
-                    }
-                } else if (!precision) {
-                    var hasSame = false
-                    otherData.forEach { pBook ->
-                        currentCoroutineContext().ensureActive()
-                        if (pBook.name == nBook.name && pBook.author == nBook.author) {
-                            pBook.addOrigin(nBook.origin)
-                            hasSame = true
-                        }
-                    }
-                    if (!hasSame) {
-                        otherData.add(nBook)
-                    }
-                }
+                resultAccumulator.add(book, precision, key)
             }
             currentCoroutineContext().ensureActive()
-            equalData.sortByDescending { it.origins.size }
-            equalData.addAll(tagsData.sortedByDescending { it.origins.size })
-            equalData.addAll(containsData.sortedByDescending { it.origins.size })
-            if (!precision) {
-                equalData.addAll(otherData)
-            }
-            currentCoroutineContext().ensureActive()
-            searchBooks = equalData
+            searchBooks = ArrayList(resultAccumulator.snapshot(precision))
         }
     }
 
@@ -263,6 +194,10 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
         fun onSearchSuccess(searchBooks: List<SearchBook>)
         fun onSearchFinish(isEmpty: Boolean, hasMore: Boolean)
         fun onSearchCancel(exception: Throwable? = null)
+    }
+
+    private companion object {
+        const val MAX_SEARCH_CONCURRENCY = 4
     }
 
 }

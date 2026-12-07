@@ -1,5 +1,6 @@
 package io.legado.app.ui.main.my
 
+import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Bundle
 import android.view.Menu
@@ -104,6 +105,9 @@ class MyFragment() : BaseFragment(R.layout.fragment_my_config), MainFragmentInte
                     preference.isVisible = when (preference.key) {
                         PreferKey.myMoreItems -> false
                         "myMore", "exit" -> !isMore
+                        // 服务开关始终显示在「我的」页，不受自定义更多项影响。
+                        // 否则读者会找不到入口，服务也就永远开不起来。
+                        "webService", "mcpService", "dshAssistant" -> !isMore
                         else -> (preference.key in moreItems) == isMore
                     }
                 }
@@ -111,8 +115,11 @@ class MyFragment() : BaseFragment(R.layout.fragment_my_config), MainFragmentInte
         }
 
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-            putPrefBoolean(PreferKey.webService, WebService.isRun)
-            putPrefBoolean(PreferKey.mcpService, McpService.isRun)
+            // 不要再拿 isRun / isServing 回写偏好：webService/mcpService 代表的是
+            // 「用户要不要这个服务」，而不是「此刻进程里它在不在跑」。
+            // 回写会把进程重启后的自动恢复意图抹掉——服务没起时进一次设置页，
+            // 用户的「开」就被改成「关」，之后再也不自恢复（这是老坑，v22f 前一直存在）。
+            // 现在：开关只按偏好显示；真实运行状态只体现在 summary 的地址/描述上。
             addPreferencesFromResource(R.xml.pref_main)
             if (isMore) activity?.setTitle(R.string.reader_menu_more)
             val available = mutableListOf<Preference>()
@@ -135,8 +142,19 @@ class MyFragment() : BaseFragment(R.layout.fragment_my_config), MainFragmentInte
             }
             preferenceScreen.addPreference(customization)
             applyVisibility()
+            // 偏好不再被 isRun 回写，这里显式把开关校准成服务的真实状态。
+            findPreference<SwitchPreference>(PreferKey.webService)?.let {
+                // 不写 isChecked：TwoStatePreference.setChecked 会 persistBoolean，
+                // 探活只要有一次 false 就把用户的「开」永久改成「关」。
+                // 开关显示交给偏好本身，真实运行状态只体现在 summary。
+                it.summary = if (WebService.isServing(it.context)) {
+                    WebService.hostAddress
+                } else {
+                    getString(R.string.web_service_desc)
+                }
+            }
             findPreference<SwitchPreference>("webService")?.onLongClick {
-                if (!WebService.isRun) {
+                if (!WebService.isServing(requireContext())) {
                     return@onLongClick false
                 }
                 context?.selector(arrayListOf("复制地址", "浏览器打开")) { _, i ->
@@ -149,8 +167,7 @@ class MyFragment() : BaseFragment(R.layout.fragment_my_config), MainFragmentInte
             }
             observeEventSticky<String>(EventBus.WEB_SERVICE) {
                 findPreference<SwitchPreference>(PreferKey.webService)?.let {
-                    it.isChecked = WebService.isRun
-                    it.summary = if (WebService.isRun) {
+                    it.summary = if (WebService.isServing(it.context)) {
                         WebService.hostAddress
                     } else {
                         getString(R.string.web_service_desc)
@@ -158,26 +175,37 @@ class MyFragment() : BaseFragment(R.layout.fragment_my_config), MainFragmentInte
                 }
             }
             findPreference<SwitchPreference>(PreferKey.mcpService)?.let {
-                it.isChecked = McpService.isRun
-                it.summary = if (McpService.isRun) {
+                // 同上：不写 isChecked，避免把探活结果持久化回偏好。
+                it.summary = if (McpService.isServing()) {
                     McpService.hostAddress
                 } else {
                     getString(R.string.mcp_service_desc)
                 }
                 it.onLongClick {
-                    if (!McpService.isRun) return@onLongClick false
+                    if (!McpService.isServing()) return@onLongClick false
                     context?.sendToClip(it.summary.toString())
                     true
                 }
             }
             observeEventSticky<String>(EventBus.MCP_SERVICE) {
                 findPreference<SwitchPreference>(PreferKey.mcpService)?.let {
-                    it.isChecked = McpService.isRun
-                    it.summary = if (McpService.isRun) {
+                    it.summary = if (McpService.isServing()) {
                         McpService.hostAddress
                     } else {
                         getString(R.string.mcp_service_desc)
                     }
+                }
+            }
+            // 自动恢复服务：应用被重装或进程重启后，服务不会自己回来。
+            // 只要偏好里是「开」，进到这一页就把服务拉起来，省得读者每次手动点。
+            if (isAdded && !isMore) {
+                if (!WebService.isServing(requireContext())
+                    && requireContext().getPrefBoolean(PreferKey.webService)
+                ) {
+                    WebService.restart(requireContext())
+                }
+                if (!McpService.isServing() && requireContext().getPrefBoolean(PreferKey.mcpService)) {
+                    runCatching { McpService.start(requireContext()) }
                 }
             }
             findPreference<NameListPreference>(PreferKey.themeMode)?.let {
@@ -271,6 +299,11 @@ class MyFragment() : BaseFragment(R.layout.fragment_my_config), MainFragmentInte
                 "fileManage" -> startActivity<FileManageActivity>()
                 "readRecord" -> startActivity<ReadRecordActivity>()
                 "about" -> startActivity<AboutActivity>()
+                // 内嵌 DSH Go：同一个 APK 里的 Flutter 界面。agent 通过
+                // 本机 1122/1236 端口拿到书架、目录、正文并写回章节。
+                "dshAssistant" -> startActivity(
+                    Intent(requireContext(), io.github.ccch1mneyyy.dsh_app.MainActivity::class.java)
+                )
                 "exit" -> activity?.finish()
             }
             return super.onPreferenceTreeClick(preference)

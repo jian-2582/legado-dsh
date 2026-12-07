@@ -64,6 +64,27 @@ class JsSourceEngineTest {
     }
 
     @Test
+    fun `calls modern source functions with positional JSON values and awaits completion`() {
+        val source = BookSource(
+            bookSourceUrl = "https://modern-args.example",
+            bookSourceName = "现代参数源",
+            mainJs = """
+                // @legado-js: modern
+                async function combine(prefix, values) {
+                    return prefix + ':' + values.join(',');
+                }
+            """.trimIndent(),
+        )
+
+        val result = JsSourceEngine(source).callFunctionWithValues(
+            "combine",
+            listOf("result", listOf(1, 2, 3)),
+        )
+
+        assertEquals("result:1,2,3", result)
+    }
+
+    @Test
     fun `executes source functions with const for in loops`() {
         val source = BookSource(
             bookSourceUrl = "https://audio.example",

@@ -25,6 +25,7 @@ import io.legado.app.utils.startActivity
 import io.legado.app.utils.viewbindingdelegate.viewBinding
 import io.legado.app.utils.visible
 import io.legado.app.utils.windowSize
+import io.github.ccch1mneyyy.dsh_app.runtime.LaunchStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -47,6 +48,24 @@ open class WelcomeActivity : BaseActivity<ActivityWelcomeBinding>() {
             return false
         }
         return true
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // 本地 AI 引擎随 App 一起起：不必先点进「AI 助手」页面。
+        //
+        // 为什么必须放在 super.onCreate() 之前：BaseActivity.onCreate 里
+        // 「if (!shouldCreateContentView()) return」会直接跳过 onActivityCreated，
+        // 欢迎页时长设为 0 或从桌面重新唤起时走的就是这条早退路径 ——
+        // 若把启动挂在 onActivityCreated 里，这些情况引擎就不会起。
+        //
+        // 为什么原来不生效：融合后开机走的是阅读 App 的 WelcomeActivity，
+        // DSH 自己的 MainActivity 不再被创建，挂在它上面的 LaunchStart 永远跑不到，
+        // 于是引擎一直要等用户进对话界面才启动。
+        //
+        // LaunchStart 自带「每进程只试一次」与「设置关 / 未安装 / 连续失败两次」三道闸，
+        // 重复调用无害；DSH 的 MainActivity 若日后被打开，它也不会二次启动。
+        runCatching { LaunchStart.onActivityCreate(this) }
+        super.onCreate(savedInstanceState)
     }
 
     override fun onActivityCreated(savedInstanceState: Bundle?) {

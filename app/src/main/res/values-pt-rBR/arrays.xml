@@ -72,7 +72,11 @@
 		<item>ícone4</item>
 		<item>ícone5</item>
 		<item>ícone6</item>
-	</string-array>
+        <item>DSH · Mist</item>
+        <item>DSH · Night</item>
+        <item>DSH · Frost</item>
+        <item>DSH · Ink</item>
+    </string-array>
 
 	<string-array name="chinese_mode">
 		<item>Desativado</item>

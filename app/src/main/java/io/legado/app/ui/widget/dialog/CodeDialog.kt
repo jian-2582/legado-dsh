@@ -113,7 +113,7 @@ class CodeDialog() : BaseDialogFragment(R.layout.dialog_code_view) {
                     }
             }
         } catch (error: Exception) {
-            toastOnUi(error.localizedMessage)
+            toastOnUi(error.localizedMessage ?: error.toString())
         } finally {
             CodeTextTransfer.delete(context, editorTextPath)
             CodeTextTransfer.delete(context, outputPath)
@@ -310,7 +310,7 @@ class CodeDialog() : BaseDialogFragment(R.layout.dialog_code_view) {
             editorTextPath = null
             editorPending = false
             updateEditorAction()
-            toastOnUi(error.localizedMessage)
+            toastOnUi(error.localizedMessage ?: error.toString())
         }
     }
 

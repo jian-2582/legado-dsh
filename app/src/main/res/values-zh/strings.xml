@@ -108,6 +108,12 @@
     <string name="mcp_service_token_required">请先配置 Web 与 MCP 访问令牌</string>
     <string name="mcp_service_token_invalid">MCP 访问令牌未配置或不正确</string>
     <string name="mcp_service_start_failed">MCP 服务启动失败</string>
+    <string name="dsh_assistant">AI 助手</string>
+    <string name="dsh_assistant_desc">让 AI 读当前章节、改写并更新回书里</string>
+    <string name="dsh_fab_show">显示 AI 悬浮按钮</string>
+    <string name="dsh_fab_hide">隐藏 AI 悬浮按钮</string>
+    <string name="dsh_fab_shown">已显示 AI 悬浮按钮</string>
+    <string name="dsh_fab_hidden">已隐藏 AI 悬浮按钮</string>
     <string name="web_edit_source">Web 编辑书源</string>
     <string name="offline_cache">离线缓存</string>
     <string name="offline_cache_t">离线缓存</string>
@@ -1755,4 +1761,5 @@
     <string name="content_search_scope_up">向上</string>
     <string name="content_search_anchor_unavailable">正文处理后无法可靠定位当前阅读位置。请返回阅读页重试，或切换为全局搜索。</string>
     <string name="content_search_result_unavailable">无法在阅读正文中可靠定位此结果。请检查替换净化和标题设置后重新搜索。</string>
+    <string name="js_source_api_token_invalid_format">访问令牌只能包含可打印的 ASCII 字符（英文字母、数字、空格或符号）。</string>
 </resources>

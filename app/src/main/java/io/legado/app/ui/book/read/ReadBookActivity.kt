@@ -14,6 +14,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
+import android.widget.FrameLayout
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -158,6 +159,7 @@ import io.legado.app.utils.launch
 import io.legado.app.utils.observeEvent
 import io.legado.app.utils.observeEventSticky
 import io.legado.app.utils.postEvent
+import io.legado.app.utils.putPrefBoolean
 import io.legado.app.utils.sendToClip
 import io.legado.app.utils.showDialogFragment
 import io.legado.app.utils.showHelp
@@ -523,6 +525,13 @@ class ReadBookActivity : BaseReadBookActivity(),
         binding.cursorRight.setColorFilter(accentColor)
         binding.cursorLeft.setOnTouchListener(this)
         binding.cursorRight.setOnTouchListener(this)
+        // 内嵌 AI 的常驻入口：点右下角小鲸鱼直接进 AI，读者不必去菜单里找。
+        binding.fabAiAssistant.setOnClickListener {
+            startActivity(
+                Intent(this, io.github.ccch1mneyyy.dsh_app.MainActivity::class.java)
+            )
+        }
+        updateAiFabVisibility()
         binding.readAloudFloatBarContainer.ivPauseAloud.setOnClickListener {
             if (BaseReadAloudService.pause) ReadAloud.resume(this) else ReadAloud.pause(this)
         }
@@ -664,6 +673,17 @@ class ReadBookActivity : BaseReadBookActivity(),
     override fun onResume() {
         super.onResume()
         ReadBook.readStartTime = System.currentTimeMillis()
+        // 悬浮按钮开关可能在别处被改过；回前台补一次，不必退出阅读页重进。
+        updateAiFabVisibility()
+        // AI/外部通道在别的界面改写了正文或目录时，本页面处于 CREATED 收不到 REFRESH_* 事件，
+        // 回到前台按需补刷一次，不必退出章节重进。
+        if (BookHelp.externalContentDirty) {
+            reloadExternalContent()
+        }
+        if (BookHelp.externalTocDirty) {
+            BookHelp.externalTocDirty = false
+            ReadBook.book?.let { loadChapterList(it) }
+        }
         if (bookChanged) {
             bookChanged = false
             ReadBook.callBack = this
@@ -793,12 +813,61 @@ class ReadBookActivity : BaseReadBookActivity(),
     }
 
     /**
+     * 阅读页右下角的 AI 悬浮按钮（黑色鲸鱼）。
+     *
+     * 显隐完全由读者在阅读页菜单里控制，默认开启；偏好落在 SharedPreferences，
+     * 关掉后重进阅读页仍保持关闭。菜单项同时用勾选态和动态标题表达当前状态——
+     * 这里的溢出菜单是自定义弹窗，不保证渲染勾选框，光靠 isChecked 会看不出来。
+     */
+    private fun aiFabEnabled(): Boolean = getPrefBoolean(PreferKey.dshAiFab, true)
+
+    private fun syncAiFabMenuItem(item: MenuItem) {
+        val enabled = aiFabEnabled()
+        item.isChecked = enabled
+        item.title = getString(if (enabled) R.string.dsh_fab_hide else R.string.dsh_fab_show)
+    }
+
+    private fun updateAiFabVisibility() {
+        // 稳定态（进页面 / 回前台 / 开关切换）按导航栏是否可见来定。
+        applyAiFabVisibility(aiFabEnabled() && menuLayoutIsVisible)
+    }
+
+    /**
+     * 单一的显隐落点：所有入口都走这里，免得各处判断不一致。
+     *
+     * 语义按读者要求：**随导航栏出现而出现，随导航栏消失而消失**。
+     * 注意 runMenuIn() 是先回调 onMenuShow() 再 this.visible()，
+     * runMenuOut() 是在还 visible 时就回调 onMenuHide()，
+     * 所以菜单开合的当下不能靠 menuLayoutIsVisible 判断，由调用方直接给定目标状态。
+     */
+    private fun applyAiFabVisibility(visible: Boolean) {
+        binding.fabAiAssistant.isVisible = visible
+        if (visible) alignmentAiFabAboveMenu()
+        menu?.findItem(R.id.menu_ai_assistant)?.let(::syncAiFabMenuItem)
+    }
+
+    /** 把鲸鱼垫到底部菜单栏上方，避免与导航栏/底栏按钮重叠。 */
+    private fun alignmentAiFabAboveMenu() {
+        binding.readMenu.post {
+            val menuHeight = binding.readMenu.bottomMenuHeight
+            if (menuHeight <= 0) return@post
+            // 显式给出 FrameLayout.LayoutParams：updateLayoutParams 的泛型在这里推不出来
+            val fab = binding.fabAiAssistant
+            val params = fab.layoutParams as? FrameLayout.LayoutParams ?: return@post
+            params.bottomMargin = menuHeight + 12.dpToPx()
+            fab.layoutParams = params
+        }
+    }
+
+    /**
      * 更新菜单
      */
     private fun upMenu() {
         val menu = menu ?: return
         // Keep configuration reachable if the shared popup must fall back to the native menu.
         menu.findItem(R.id.menu_reader_all_features)?.isVisible = true
+        // AI 悬浮按钮开关与当前书无关，放在 book 早退之前同步。
+        menu.findItem(R.id.menu_ai_assistant)?.let(::syncAiFabMenuItem)
         val book = ReadBook.book ?: return
         val onLine = !book.isLocal
         for (i in 0 until menu.size) {
@@ -1018,6 +1087,23 @@ class ReadBookActivity : BaseReadBookActivity(),
         }
     }
 
+    /**
+     * 外部通道（AI/DSH、MCP 写回工具）改完正文后的重读。
+     *
+     * 网络书正文按章缓存在磁盘，写回已落盘；绝不能走 [refreshDurChapter]：
+     * 它的网络书分支 refreshContentDur 会先 BookHelp.delContent 删掉刚写回的缓存，
+     * 再 CacheBook.invalidateChapters 让 loadContent 联网重下 —— 改写当场被原文覆盖。
+     * 这里只清内存排版并从磁盘重读当前章与前后章，不删缓存、不联网。
+     * 所有格式（TXT/EPUB/MOBI/PDF/UMD/网络书）的改写统一落在章节缓存里，
+     * 阅读页一律重读磁盘即可看到新正文，不再需要按书类型分流。
+     */
+    private fun reloadExternalContent() {
+        BookHelp.externalContentDirty = false
+        if (ReadBook.book == null) return
+        ReadBook.clearTextChapter()
+        ReadBook.loadContent(resetPageOffset = false)
+    }
+
     private fun refreshDurChapter() {
         resetReviewSummaryState()
         if (ReadBook.bookSource == null) {
@@ -1084,8 +1170,14 @@ class ReadBookActivity : BaseReadBookActivity(),
             R.id.menu_add_bookmark -> addBookmark()
             R.id.menu_highlight_rule -> startActivity<HighlightRuleActivity>()
             R.id.menu_simulated_reading -> showSimulatedReading()
-            R.id.menu_edit_content -> ContentEditDialog.newInstance()?.let {
-                showDialogFragment(it)
+            R.id.menu_edit_content -> openContentEditor()
+            // 内嵌 AI：这一项现在是右下角悬浮按钮的开关，不再直接打开助手。
+            R.id.menu_ai_assistant -> {
+                val enabled = !aiFabEnabled()
+                putPrefBoolean(PreferKey.dshAiFab, enabled)
+                syncAiFabMenuItem(item)
+                updateAiFabVisibility()
+                toastOnUi(if (enabled) R.string.dsh_fab_shown else R.string.dsh_fab_hidden)
             }
             R.id.menu_reimport_source -> viewModel.prepareSourceReimport()
             R.id.menu_update_toc -> ReadBook.book?.let {
@@ -2109,6 +2201,8 @@ class ReadBookActivity : BaseReadBookActivity(),
     /**
      * 打开目录
      */
+    override fun openContentEditor() = ContentEditActivity.open(this)
+
     override fun openChapterList() {
         ReadBook.book?.let {
             tocActivity.launch(it.bookUrl)
@@ -2943,12 +3037,16 @@ class ReadBookActivity : BaseReadBookActivity(),
     override fun onMenuShow() {
         binding.readView.autoPager.pause()
         updateReadAloudFloatBar(menuShowing = true)
+        // 导航栏出现，鲸鱼随之出现；此刻菜单还没 visible()，不能查 menuLayoutIsVisible
+        applyAiFabVisibility(aiFabEnabled())
     }
 
     override fun onMenuHide() {
         if (!paragraphModeActive) binding.readView.autoPager.resume()
         aloudControls.reveal()
         updateReadAloudFloatBar(menuHiding = true)
+        // 导航栏收起，鲸鱼一并消失
+        applyAiFabVisibility(false)
     }
 
     private fun updateReadAloudFloatBar(
@@ -3428,8 +3526,14 @@ class ReadBookActivity : BaseReadBookActivity(),
                 refreshDurChapter()
             }
         }
+        observeEvent<Boolean>(EventBus.EXTERNAL_CONTENT_WRITTEN) { //外部通道写回正文
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                reloadExternalContent()
+            }
+        }
         observeEvent<Boolean>(EventBus.REFRESH_BOOK_TOC) { //书源js函数触发刷新
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                BookHelp.externalTocDirty = false
                 ReadBook.book?.let {
                     loadChapterList(it)
                 }

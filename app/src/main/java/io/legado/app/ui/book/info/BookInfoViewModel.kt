@@ -22,6 +22,7 @@ import io.legado.app.exception.NoBooksDirException
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.TocLock
 import io.legado.app.help.book.getExportFileName
 import io.legado.app.help.book.getRemoteUrl
 import io.legado.app.help.book.isLocal
@@ -305,6 +306,18 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
                 context.toastOnUi("LoadTocError:${it.localizedMessage}")
             }
         } else {
+            if (TocLock.isLocked(book.bookUrl)) {
+                // 目录被 AI 扩写/编辑接管后，详情页的 REFRESH_BOOK_TOC 与下拉刷新
+                // 都只按数据库重载，不再联网把书源那份原目录插回来。
+                execute(scope) {
+                    appDb.bookChapterDao.getChapterList(book.bookUrl)
+                }.onSuccess { cached ->
+                    book.totalChapterNum = cached.size
+                    bookData.postValue(book)
+                    chapterListData.postValue(cached)
+                }
+                return
+            }
             val bookSource = bookSource ?: let {
                 chapterListData.postValue(chapterListData.value.orEmpty())
                 context.toastOnUi(R.string.error_no_source)

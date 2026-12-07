@@ -18,6 +18,7 @@ class BookmarkDaoSearchContractTest {
         val scopedPredicate =
             "where bookName = :bookName and bookAuthor = :bookAuthor " +
                 "and ( chapterName like '%'||:key||'%' " +
+                "or bookText like '%'||:key||'%' " +
                 "or content like '%'||:key||'%' ) order by chapterIndex"
 
         assertEquals(2, normalized.countOccurrences(scopedPredicate))

@@ -43,6 +43,23 @@
         android:src="@drawable/ic_cursor_right"
         android:visibility="invisible" />
 
+    <!-- 内嵌 AI 入口：右下角「小鲸鱼」，进完整 DSH 对话界面，只随导航栏出现。
+         底距在代码里按底部菜单栏真实高度设置，这里给保守兜底值。 -->
+    <ImageButton
+        android:id="@+id/fab_ai_assistant"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="10dp"
+        android:layout_marginBottom="112dp"
+        android:background="@drawable/bg_ai_fab"
+        android:contentDescription="@string/dsh_assistant"
+        android:elevation="6dp"
+        android:padding="9dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_dsh_whale_black"
+        android:visibility="gone" />
+
     <io.legado.app.ui.book.read.ReadMenu
         android:id="@+id/read_menu"
         android:layout_width="match_parent"

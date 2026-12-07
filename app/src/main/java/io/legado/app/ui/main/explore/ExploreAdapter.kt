@@ -195,7 +195,73 @@ class ExploreAdapter(context: Context, val callBack: CallBack) :
             val sourceJsExtensions by lazy {
                 SourceLoginJsExtensions(context as? AppCompatActivity, source, callback = sourceUiCallback)
             }
+            // 子分类按钮：展开时插到分组按钮之后，用「· 」前缀区分层级。
+            fun addChildKind(child: ExploreKind, insertAt: Int): View {
+                val tv = getFlexboxChild(flexbox)
+                tv.text = "· ${child.title}"
+                flexbox.addView(tv, insertAt)
+                tv.setOnClickListener {
+                    val u = child.url?.takeIf { it.isNotBlank() } ?: return@setOnClickListener
+                    callBack.openExplore(sourceUrl, child.title, u)
+                }
+                return tv
+            }
+
             kinds.forEach { kind ->
+                // 有子分类时只画一个分组按钮，点开才把子分类插进来；
+                // 这样分类再多，卡片默认也只占一行（老书源无 children，走不到这里）。
+                if (kind.isGroup) {
+                    val groupBtn = getFlexboxChild(flexbox)
+                    flexbox.addView(groupBtn)
+                    groupBtn.text = "${kind.title} ▾"
+                    val expandedViews = mutableListOf<View>()
+                    groupBtn.setOnClickListener {
+                        if (expandedViews.isEmpty()) {
+                            var at = flexbox.indexOfChild(groupBtn) + 1
+                            // 插一个整行占位（宽 100%、高 0），逼子分类另起一行，
+                            // 否则它们会紧跟在分组按钮后面，层级看不出来。
+                            val breakLine = View(context).apply {
+                                layoutParams = FlexboxLayout.LayoutParams(0, 0).apply {
+                                    flexBasisPercent = 100f
+                                }
+                            }
+                            flexbox.addView(breakLine, at)
+                            expandedViews.add(breakLine)
+                            at++
+                            kind.children?.forEach { child ->
+                                if (child.url.isNullOrBlank()) return@forEach
+                                expandedViews.add(addChildKind(child, at))
+                                at++
+                            }
+                            // 子级之后再断一行，让后面的分组回到独立行，
+                            // 否则它们会挤在子级这一行末尾，层级反而更乱。
+                            val tailBreak = View(context).apply {
+                                layoutParams = FlexboxLayout.LayoutParams(0, 0).apply {
+                                    flexBasisPercent = 100f
+                                }
+                            }
+                            flexbox.addView(tailBreak, at)
+                            expandedViews.add(tailBreak)
+                            groupBtn.text = "${kind.title} ▴"
+                        } else {
+                            expandedViews.forEach {
+                                flexbox.removeView(it)
+                                it.setOnClickListener(null)
+                                if (it is TextView) recycler.add(it)
+                            }
+                            expandedViews.clear()
+                            groupBtn.text = "${kind.title} ▾"
+                        }
+                    }
+                    // 分组自己带 url 时（既是分类又是分组），长按直接进该分类。
+                    kind.url?.takeIf { it.isNotBlank() }?.let { u ->
+                        groupBtn.setOnLongClickListener {
+                            callBack.openExplore(sourceUrl, kind.title, u)
+                            true
+                        }
+                    }
+                    return@forEach
+                }
                 val type = kind.type
                 val title = kind.title
                 val viewName = kind.viewName

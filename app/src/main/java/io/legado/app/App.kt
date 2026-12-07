@@ -9,10 +9,12 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.os.Build
+import io.github.ccch1mneyyy.dsh_app.runtime.LegadoMcpGuest
 import com.github.liuyueyi.quick.transfer.constants.TransType
 import com.jeremyliao.liveeventbus.LiveEventBus
 import com.jeremyliao.liveeventbus.logger.DefaultLogger
 import com.script.rhino.ReadOnlyJavaObject
+import com.script.rhino.RhinoModernCompiler
 import com.script.rhino.RhinoScriptEngine
 import com.script.rhino.RhinoWrapFactory
 import io.legado.app.base.AppContextWrapper
@@ -55,11 +57,13 @@ import io.legado.app.lib.theme.WallpaperTheme
 import io.legado.app.model.BookCover
 import io.legado.app.model.AutoTask
 import io.legado.app.service.AutoTaskScheduler
+import io.legado.app.service.McpService
 import io.legado.app.utils.ChineseUtils
 import io.legado.app.utils.LogUtils
 import io.legado.app.utils.defaultSharedPreferences
 import io.legado.app.utils.getPrefBoolean
 import io.legado.app.utils.isDebuggable
+import io.legado.app.utils.putPrefBoolean
 import kotlinx.coroutines.launch
 import org.chromium.base.ThreadUtils
 import splitties.init.appCtx
@@ -68,9 +72,42 @@ import java.net.URL
 import java.util.concurrent.TimeUnit
 import java.util.logging.Level
 
-class App : Application() {
+class App : Application(), LegadoMcpGuest.Host,
+    io.github.ccch1mneyyy.dsh_app.icons.LauncherIconPlugin.Host by io.legado.app.help.LauncherIconHelp {
+
+    /** Called before each DSH engine launch, including launches through the web reader. */
+    @Synchronized
+    override fun prepareReadingMcp(): LegadoMcpGuest.Endpoint {
+        val token = if (AppConfig.jsSourceApiTokenRequired) {
+            AppConfig.jsSourceApiToken?.takeIf { it.isNotBlank() } ?: run {
+                val generated = java.util.UUID.randomUUID().toString()
+                AppConfig.jsSourceApiToken = generated
+                check(AppConfig.jsSourceApiToken == generated) { "无法保存阅读 MCP 访问令牌" }
+                generated
+            }
+        } else null
+        val endpoint = LegadoMcpGuest.Endpoint(McpService.portOf(), token)
+        putPrefBoolean(PreferKey.mcpService, true)
+        McpService.start(this)
+        return endpoint
+    }
 
     private lateinit var oldConfig: Configuration
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            // Compilation is synchronized; release off the UI thread after any current compile.
+            Coroutine.async { RhinoModernCompiler.clearCache(releaseCompiler = true) }
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        Coroutine.async { RhinoModernCompiler.clearCache(releaseCompiler = true) }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -92,6 +129,8 @@ class App : Application() {
             LogUtils.init(this@App)
             LogUtils.d("App", "onCreate")
             LogUtils.logDeviceInfo()
+            runCatching { io.legado.app.help.LauncherIconHelp.recoverIcon() }
+                .onFailure { AppLog.put("恢复桌面图标失败", it) }
             //预下载Cronet so
             if (AppConfig.isCronet) {
                 runCatching { Cronet.preDownload() }

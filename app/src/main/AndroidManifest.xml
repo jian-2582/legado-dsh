@@ -49,6 +49,51 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- DSH icons open the same reading entry and share both shortcut families. -->
+        <activity-alias
+            android:name=".ui.welcome.LauncherDshMist"
+            android:targetActivity=".ui.welcome.WelcomeActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/dsh_ic_launcher">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".ui.welcome.LauncherDshNight"
+            android:targetActivity=".ui.welcome.WelcomeActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_night">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".ui.welcome.LauncherDshFrost"
+            android:targetActivity=".ui.welcome.WelcomeActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_frost">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".ui.welcome.LauncherDshInk"
+            android:targetActivity=".ui.welcome.WelcomeActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_ink">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <!-- 图标1 -->
         <activity
             android:name=".ui.welcome.Launcher1"
@@ -150,6 +195,12 @@
                 android:resource="@xml/spen_remote_actions" />
         </activity>
 
+        <activity
+            android:name=".ui.book.read.ContentEditActivity"
+            android:exported="false"
+            android:label="@string/edit_content"
+            android:windowSoftInputMode="adjustResize|stateAlwaysHidden" />
+
         <!-- 阅读漫画界面 -->
         <activity
             android:name=".ui.book.manga.ReadMangaActivity"
@@ -180,6 +231,10 @@
             android:name="io.legado.app.ui.video.VideoPlayerActivity"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:launchMode="singleTask" />
+        <!-- 视频书的「相关」页（书架式网格） -->
+        <activity
+            android:name="io.legado.app.ui.video.VideoRelatedActivity"
+            android:launchMode="singleTop" />
         <!-- 授权界面 -->
         <activity
             android:name="io.legado.app.lib.permission.PermissionActivity"
@@ -553,10 +608,12 @@
             android:foregroundServiceType="dataSync" />
         <service
             android:name=".service.WebService"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="dataSync"
+            android:stopWithTask="false" />
         <service
             android:name=".service.McpService"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="local_network_book_source_development_service" />

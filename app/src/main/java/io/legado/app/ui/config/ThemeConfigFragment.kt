@@ -13,6 +13,7 @@ import android.widget.SeekBar
 import androidx.core.view.MenuProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
+import androidx.preference.ListPreference
 import io.legado.app.R
 import io.legado.app.base.AppContextWrapper
 import io.legado.app.constant.AppConst
@@ -82,6 +83,7 @@ class ThemeConfigFragment : PreferenceFragment(),
     }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+        LauncherIconHelp.syncPreference()
         addPreferencesFromResource(R.xml.pref_config_theme)
         if (Build.VERSION.SDK_INT < 26) {
             preferenceScreen.removePreferenceRecursively(PreferKey.launcherIcon)
@@ -178,7 +180,10 @@ class ThemeConfigFragment : PreferenceFragment(),
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
         sharedPreferences ?: return
         when (key) {
-            PreferKey.launcherIcon -> LauncherIconHelp.changeIcon(getPrefString(key))
+            PreferKey.launcherIcon -> {
+                LauncherIconHelp.changeIcon(getPrefString(key))
+                findPreference<ListPreference>(key)?.value = getPrefString(key)
+            }
             PreferKey.wallpaperColorFollow ->
                 findPreference<SwitchPreference>(PreferKey.wallpaperColorFollow)?.isChecked =
                     getPrefBoolean(PreferKey.wallpaperColorFollow)

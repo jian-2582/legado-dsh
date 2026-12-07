@@ -9,6 +9,10 @@
         <item>launcher4</item>
         <item>launcher5</item>
         <item>launcher6</item>
+        <item>dsh_ic_launcher</item>
+        <item>ic_launcher_night</item>
+        <item>ic_launcher_frost</item>
+        <item>ic_launcher_ink</item>
     </string-array>
 
     <string-array name="screen_time_out_value">

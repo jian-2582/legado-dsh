@@ -63,11 +63,21 @@ abstract class BaseService : LifecycleService() {
         return super.onStartCommand(intent, flags, startId)
     }
 
+    /**
+     * 从最近任务里划掉应用时是否要一起结束本服务。
+     *
+     * 默认 true（阅读、朗读等随界面走的服务应当停）。
+     * 长驻服务（如 MCP：AI 在后台连它）必须改成 false，否则用户划一下
+     * 应用，端口就没了，AI 侧表现为"工具忽然消失"，只能重开应用——这正是
+     * MCP 经常断线的第一个原因。
+     */
+    protected open val stopOnTaskRemoved: Boolean = true
+
     @CallSuper
     override fun onTaskRemoved(rootIntent: Intent?) {
-        LogUtils.d(simpleName, "onTaskRemoved")
+        LogUtils.d(simpleName, "onTaskRemoved stopOnTaskRemoved=$stopOnTaskRemoved")
         super.onTaskRemoved(rootIntent)
-        stopSelf()
+        if (stopOnTaskRemoved) stopSelf()
     }
 
     override fun onBind(intent: Intent): IBinder? {
@@ -95,11 +105,14 @@ abstract class BaseService : LifecycleService() {
 
     }
 
+    /** Automatically restored transports must not open permission UI over another feature. */
+    protected open val permissionRationaleAllowed: Boolean = true
+
     /**
      * 检测通知权限和后台权限，同一进程内仅首次检查显示权限理由。
      */
     private fun checkPermission() {
-        val showRationale = permissionRationaleGate.acquire()
+        val showRationale = permissionRationaleGate.acquire(permissionRationaleAllowed)
         PermissionsCompat.Builder()
             .addPermissions(Permissions.POST_NOTIFICATIONS)
             .apply {
@@ -159,5 +172,5 @@ abstract class BaseService : LifecycleService() {
 internal class PermissionRationaleGate {
     private val acquired = AtomicBoolean(false)
 
-    fun acquire(): Boolean = acquired.compareAndSet(false, true)
+    fun acquire(allowPrompt: Boolean = true): Boolean = allowPrompt && acquired.compareAndSet(false, true)
 }

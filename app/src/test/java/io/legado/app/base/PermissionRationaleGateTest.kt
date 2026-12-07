@@ -19,6 +19,16 @@ class PermissionRationaleGateTest {
     }
 
     @Test
+    fun automaticTransportChecksDoNotConsumeTheInteractivePrompt() {
+        val gate = PermissionRationaleGate()
+
+        assertFalse(gate.acquire(allowPrompt = false))
+        assertFalse(gate.acquire(allowPrompt = false))
+        assertTrue(gate.acquire())
+        assertFalse(gate.acquire())
+    }
+
+    @Test
     fun concurrentPermissionChecksOnlyAcquireOnce() {
         val gate = PermissionRationaleGate()
         val executor = Executors.newFixedThreadPool(8)

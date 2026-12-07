@@ -59,6 +59,15 @@
         android:title="@string/edit_content"
         app:showAsAction="never" />
 
+    <!-- 内嵌 AI：本项不再是「打开助手」，而是右下角悬浮按钮的开关。
+         标题与勾选态由 ReadBookActivity.syncAiFabMenuItem 按偏好实时改写，
+         避免自定义溢出菜单不渲染勾选框时看不出当前状态。 -->
+    <item
+        android:id="@+id/menu_ai_assistant"
+        android:checkable="true"
+        android:title="@string/dsh_fab_show"
+        app:showAsAction="never" />
+
     <item
         android:id="@+id/menu_page_anim"
         android:title="@string/book_page_anim"

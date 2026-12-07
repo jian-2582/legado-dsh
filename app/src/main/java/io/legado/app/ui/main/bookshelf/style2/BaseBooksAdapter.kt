@@ -1,5 +1,6 @@
 package io.legado.app.ui.main.bookshelf.style2
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Bundle
 import android.os.Parcelable
@@ -40,6 +41,9 @@ abstract class BaseBooksAdapter<VH : RecyclerView.ViewHolder>(
             }
         }
 
+        // coverSignature is nested List<String?>: List.equals compares ordered contents,
+        // including nulls. Lint only sees the List interface, not its structural contract.
+        @SuppressLint("DiffUtilEquals")
         override fun areContentsTheSame(oldItem: Any, newItem: Any): Boolean {
             return when {
                 oldItem is Book && newItem is Book -> {

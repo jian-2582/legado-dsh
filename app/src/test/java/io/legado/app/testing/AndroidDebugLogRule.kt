@@ -15,6 +15,9 @@ class AndroidDebugLogRule : TestRule {
                     log.`when`<Int> {
                         Log.d(Mockito.eq("sourceDebug"), Mockito.anyString())
                     }.thenReturn(0)
+                    log.`when`<Int> {
+                        Log.println(Mockito.anyInt(), Mockito.eq("sourceDebug"), Mockito.anyString())
+                    }.thenReturn(0)
                     base.evaluate()
                 }
             }

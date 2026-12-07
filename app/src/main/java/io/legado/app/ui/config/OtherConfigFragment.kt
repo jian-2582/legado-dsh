@@ -85,7 +85,12 @@ class OtherConfigFragment : PreferenceFragment(),
             it.text = AppConfig.jsSourceApiToken
             it.setOnPreferenceChangeListener { _, newValue ->
                 val previousToken = AppConfig.jsSourceApiToken
-                val token = normalizeJsSourceApiToken(newValue?.toString())
+                val token = try {
+                    normalizeJsSourceApiToken(newValue?.toString())
+                } catch (_: IllegalArgumentException) {
+                    requireContext().toastOnUi(R.string.js_source_api_token_invalid_format)
+                    return@setOnPreferenceChangeListener false
+                }
                 AppConfig.jsSourceApiToken = token
                 upPreferenceSummary(PreferKey.jsSourceApiToken, token)
                 if (
@@ -233,7 +238,7 @@ class OtherConfigFragment : PreferenceFragment(),
 
             PreferKey.webPort -> {
                 upPreferenceSummary(key, AppConfig.webPort.toString())
-                if (WebService.isRun) {
+                if (WebService.isServing(requireContext())) {
                     WebService.stop(requireContext())
                     WebService.start(requireContext())
                 }
@@ -247,7 +252,7 @@ class OtherConfigFragment : PreferenceFragment(),
             }
 
             PreferKey.jsSourceApiTokenRequired -> {
-                if (WebService.isRun) {
+                if (WebService.isServing(requireContext())) {
                     WebService.stop(requireContext())
                     WebService.start(requireContext())
                 }
@@ -333,6 +338,8 @@ class OtherConfigFragment : PreferenceFragment(),
             promotedNotificationSettingsIntent().resolveActivity(context.packageManager) != null
     }
 
+    // Call sites guard this API with supportsPromotedNotifications() (API 36+).
+    @SuppressLint("InlinedApi")
     private fun promotedNotificationSettingsIntent() =
         Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
             putExtra(Settings.EXTRA_APP_PACKAGE, requireContext().packageName)

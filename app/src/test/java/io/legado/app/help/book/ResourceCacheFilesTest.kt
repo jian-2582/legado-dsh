@@ -1,12 +1,38 @@
 package io.legado.app.help.book
 
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 
 class ResourceCacheFilesTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun chapterRenameKeepsBytesAndMarkersAndRollsBackIfMetadataFails() {
+        val dir = temp.newFolder("editor")
+        fun file(name: String) = File(dir, name)
+        val bytes = "\uFEFF原文\r\n下一段😀".toByteArray()
+        file("a.nb").writeBytes(bytes)
+        file("a.nb.reversed").writeText("original order")
+        file("a.nb.resources").writeText("42")
+        assertThrows(IOException::class.java) {
+            replaceChapterEditFiles(dir, "a.nb", "b.nb", "uncommitted") { throw IOException("title conflict") }
+        }
+        assertEquals(setOf("a.nb", "a.nb.reversed", "a.nb.resources"), dir.list()!!.toSet())
+        assertArrayEquals(bytes, file("a.nb").readBytes())
+        replaceChapterEditFiles(dir, "a.nb", "b.nb", null) {}
+        assertEquals(setOf("b.nb", "b.nb.reversed", "b.nb.resources"), dir.list()!!.toSet())
+        assertArrayEquals(bytes, file("b.nb").readBytes())
+        assertEquals("original order", file("b.nb.reversed").readText())
+        assertEquals("42", file("b.nb.resources").readText())
+        replaceChapterEditFiles(dir, "b.nb", "b.nb", "edited") {}
+        assertEquals("edited", file("b.nb").readText())
+        assertEquals(setOf("b.nb", "b.nb.resources"), dir.list()!!.toSet())
+    }
+
     @Test fun failedReplacementAndMetadataRestoreOldTextImagesAndMarkers() {
         val root = Files.createTempDirectory("resource-cache-files").toFile()
         try {

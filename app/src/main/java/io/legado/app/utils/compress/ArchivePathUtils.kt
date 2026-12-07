@@ -1,6 +1,7 @@
 package io.legado.app.utils.compress
 
 import io.legado.app.utils.isSameOrDescendantOf
+import io.legado.app.utils.realPathWithMissingTail
 import java.io.File
 import java.io.FileNotFoundException
 
@@ -16,8 +17,8 @@ internal fun resolveArchiveEntryFile(destDir: File, entryName: String): File {
         throw SecurityException(INVALID_ARCHIVE_PATH)
     }
 
-    val canonicalDestDir = destDir.canonicalFile
-    val canonicalEntryFile = File(canonicalDestDir, entryName).canonicalFile
+    val canonicalDestDir = destDir.realPathWithMissingTail()
+    val canonicalEntryFile = File(canonicalDestDir, entryName).realPathWithMissingTail()
     if (!canonicalEntryFile.isSameOrDescendantOf(canonicalDestDir)) {
         throw SecurityException(INVALID_ARCHIVE_PATH)
     }

@@ -24,7 +24,6 @@ import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.model.ReadAloud
 import io.legado.app.model.ReadBook
 import io.legado.app.service.BaseReadAloudService
-import io.legado.app.ui.book.read.ContentEditDialog
 import io.legado.app.ui.book.read.page.api.DataSource
 import io.legado.app.ui.book.read.page.delegate.CoverPageDelegate
 import io.legado.app.ui.book.read.page.delegate.HorizontalPageDelegate
@@ -45,7 +44,6 @@ import io.legado.app.ui.book.read.page.provider.TextPageFactory
 import io.legado.app.utils.activity
 import io.legado.app.utils.invisible
 import io.legado.app.utils.longToastOnUi
-import io.legado.app.utils.showDialogFragment
 import io.legado.app.utils.throttle
 import java.text.BreakIterator
 import java.util.Locale
@@ -823,9 +821,7 @@ class ReadView(context: Context, attrs: AttributeSet) :
             5 -> ReadAloud.prevParagraph(context)
             6 -> ReadAloud.nextParagraph(context)
             7 -> callBack.addBookmark()
-            8 -> ContentEditDialog.newInstance()?.let {
-                activity?.showDialogFragment(it)
-            }
+            8 -> callBack.openContentEditor()
             9 -> callBack.changeReplaceRuleState()
             10 -> callBack.openChapterList()
             11 -> callBack.openSearchActivity(null)
@@ -1249,6 +1245,7 @@ class ReadView(context: Context, attrs: AttributeSet) :
         fun showTextActionMenu()
         fun autoPageStop()
         fun openChapterList()
+        fun openContentEditor()
         fun addBookmark()
         fun toggleBookmark()
         fun changeReplaceRuleState()

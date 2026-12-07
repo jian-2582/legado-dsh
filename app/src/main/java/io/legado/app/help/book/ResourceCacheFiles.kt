@@ -34,3 +34,33 @@ internal fun replaceResourceFiles(files: Map<File, File?>, saveMetadata: () -> U
     }
     backups.values.forEach { it?.delete() }
 }
+
+/** A rename keeps the exact cached bytes; only a body edit invalidates the reversal marker. */
+internal fun replaceChapterEditFiles(
+    dir: File, oldName: String, newName: String, body: String?, saveMetadata: () -> Unit,
+) {
+    val files = linkedMapOf<File, File?>()
+    val staged = mutableListOf<File>()
+    fun stage() = File.createTempFile(".chapter-edit-", ".tmp", dir).also(staged::add)
+    fun migrate(suffix: String) {
+        if (oldName == newName) return
+        val old = File(dir, oldName + suffix)
+        files[File(dir, newName + suffix)] = if (old.isFile) stage().also { old.copyTo(it, overwrite = true) } else null
+        files[old] = null
+    }
+    try {
+        if (body == null) {
+            migrate("")
+            migrate(".reversed")
+        } else {
+            files[File(dir, newName)] = stage().apply { writeText(body) }
+            if (oldName != newName) files[File(dir, oldName)] = null
+            files[File(dir, "$oldName.reversed")] = null
+            files[File(dir, "$newName.reversed")] = null
+        }
+        migrate(".resources")
+        replaceResourceFiles(files, saveMetadata)
+    } finally {
+        staged.forEach { it.delete() }
+    }
+}

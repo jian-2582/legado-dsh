@@ -75,6 +75,16 @@ class ReadMenu @JvmOverloads constructor(
     var canShowMenu: Boolean = false
     private val callBack: CallBack get() = activity as CallBack
     private val binding = ViewReadMenuBinding.inflate(LayoutInflater.from(context), this, true)
+
+    /**
+     * 底部菜单栏当前高度（px），未测量时为 0。
+     *
+     * 阅读页右下角的 AI 悬浮鲸鱼要坐在菜单栏**上方**，不能压住它；
+     * 菜单栏高度又不固定（章节名可换行、底栏样式可换），
+     * 所以由这里把真实高度交出去，供阅读页按 px 设底距。
+     */
+    val bottomMenuHeight: Int
+        get() = binding.bottomMenu.height.coerceAtLeast(0)
     private val chapterNameTextSize = binding.tvChapterName.textSize
     private var confirmSkipToChapter: Boolean = false
     private var isMenuOutAnimating = false

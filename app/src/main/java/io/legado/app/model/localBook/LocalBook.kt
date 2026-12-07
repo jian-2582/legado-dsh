@@ -30,6 +30,7 @@ import io.legado.app.help.book.getRemoteUrl
 import io.legado.app.help.book.isArchive
 import io.legado.app.help.book.isEpub
 import io.legado.app.help.book.isLocal
+import io.legado.app.help.book.TocLock
 import io.legado.app.help.book.isMobi
 import io.legado.app.help.book.isPdf
 import io.legado.app.help.book.isUmd
@@ -43,6 +44,7 @@ import io.legado.app.model.remote.RemoteBook
 import io.legado.app.utils.ArchiveUtils
 import io.legado.app.utils.FileDoc
 import io.legado.app.utils.FileUtils
+import io.legado.app.utils.realPathWithMissingTail
 import io.legado.app.utils.GSON
 import io.legado.app.utils.MD5Utils
 import io.legado.app.utils.delete
@@ -89,8 +91,8 @@ internal fun findExactRemoteBook(
 ): RemoteBook? = remoteBooks.firstOrNull { !it.isDir && it.filename == fileName }
 
 internal fun resolveLocalBookOutputFile(root: File, relativePath: String): File {
-    val canonicalRoot = root.canonicalFile
-    val outputFile = File(canonicalRoot, relativePath).canonicalFile
+    val canonicalRoot = root.realPathWithMissingTail()
+    val outputFile = File(canonicalRoot, relativePath).realPathWithMissingTail()
     if (!outputFile.toPath().startsWith(canonicalRoot.toPath())) {
         throw SecurityException("书籍文件只能保存到指定路径")
     }
@@ -161,7 +163,15 @@ object LocalBook {
     }
 
     @Throws(TocEmptyException::class)
-    fun getChapterList(book: Book): ArrayList<BookChapter> {
+    fun getChapterList(book: Book, forceParse: Boolean = false): ArrayList<BookChapter> {
+        // DSH-managed TOCs live in the database and generated chapter bodies live in the
+        // normal chapter cache. The local TXT remains the original backing file, not the
+        // authority for a TOC that DSH has explicitly replaced. Without this guard, opening
+        // the book or refreshing its TOC reparses the TXT and restores its old chapter
+        // boundaries, making generated chapters appear out of order.
+        if (!forceParse && TocLock.isLocked(book.bookUrl)) {
+            return ArrayList(appDb.bookChapterDao.getChapterList(book.bookUrl))
+        }
         val chapters = when {
             book.isEpub -> {
                 EpubFile.getChapterList(book)
@@ -213,7 +223,7 @@ object LocalBook {
         return list
     }
 
-    fun getContent(book: Book, chapter: BookChapter): String? {
+    fun getContent(book: Book, chapter: BookChapter, throwOnError: Boolean = false): String? {
         var content = try {
             when {
                 book.isEpub -> {
@@ -238,6 +248,7 @@ object LocalBook {
             }
         } catch (e: Exception) {
             e.printOnDebug()
+            if (throwOnError) throw e
             AppLog.put("获取本地书籍内容失败\n${e.localizedMessage}", e)
             "获取本地书籍内容失败\n${e.localizedMessage}"
         }

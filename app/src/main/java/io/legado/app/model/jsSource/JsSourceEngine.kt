@@ -4,12 +4,14 @@ import androidx.collection.LruCache
 import com.script.CompiledScript
 import com.script.ScriptBindings
 import com.script.buildScriptBindings
-import com.script.rhino.RhinoContext
 import com.script.rhino.RhinoScriptEngine
+import com.script.rhino.RhinoModernCompiler
+import io.legado.app.help.sourceapi.ModernSourceSession
 import io.legado.app.data.entities.BaseSource
 import io.legado.app.data.entities.BookSource
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.CacheManager
+import io.legado.app.help.sourceapi.SourceBridge
 import io.legado.app.help.JsExtensions
 import io.legado.app.help.http.CookieStore
 import io.legado.app.help.source.getShareScope
@@ -18,9 +20,6 @@ import io.legado.app.model.BatchContentContext
 import io.legado.app.model.SharedJsScope
 import io.legado.app.utils.GSON
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import org.htmlunit.corejs.javascript.Context
-import org.htmlunit.corejs.javascript.NativeJSON
 import org.htmlunit.corejs.javascript.Scriptable
 import org.htmlunit.corejs.javascript.ScriptableObject
 import org.htmlunit.corejs.javascript.Undefined
@@ -41,6 +40,8 @@ class JsSourceEngine(
 
     /** 批量正文上下文,只在 getContentBatch 调用期间设置,供 java.cacheContent 回存 */
     private var batchContext: BatchContentContext? = null
+
+    private val sourceApiKey = source.getKey()
 
     override fun getSource(): BaseSource = source
 
@@ -66,13 +67,29 @@ class JsSourceEngine(
 
     /** 调用顶层函数并归一化返回值;函数缺失抛出明确错误 */
     fun callFunction(name: String, args: List<Pair<String, Any?>>): String? {
-        val scope = buildScope(args)
-        if (ScriptableObject.getProperty(scope, name) !is JsFunction) {
-            throw NoStackTraceException("JS源缺少函数 $name")
+        return buildScope(args).use { invocation ->
+            val scope = invocation.scope
+            if (ScriptableObject.getProperty(scope, name) !is JsFunction) {
+                throw NoStackTraceException("JS源缺少函数 $name")
+            }
+            val callExpr = "$name(${args.joinToString(", ") { it.first }})"
+            val raw = invocation.execute { compile(callExpr).eval(scope, coroutineContext) }
+            normalizeJsResult(raw, coroutineContext)
         }
-        val callExpr = "$name(${args.joinToString(", ") { it.first }})"
-        val raw = compile(callExpr).eval(scope, coroutineContext)
-        return normalizeJsResult(raw, coroutineContext)
+    }
+
+    /** 调用顶层函数并按位置传 JSON 值；在目标 Rhino realm 解码，确保数组/对象是原生 JS 值。 */
+    fun callFunctionWithValues(name: String, values: List<Any?>): String? {
+        val argumentJsonName = "__legadoCallArgs${java.util.UUID.randomUUID().toString().replace("-", "")}"
+        return buildScope(listOf(argumentJsonName to GSON.toJson(values))).use { invocation ->
+            val scope = invocation.scope
+            if (ScriptableObject.getProperty(scope, name) !is JsFunction) {
+                throw NoStackTraceException("JS源缺少函数 $name")
+            }
+            val callExpr = "$name.apply(this, JSON.parse($argumentJsonName))"
+            val raw = invocation.execute { compile(callExpr).eval(scope, coroutineContext) }
+            normalizeJsResult(raw, coroutineContext)
+        }
     }
 
     /** 调用可选顶层函数:缺失返回 null(单次 eval,不做 hasFunction 预探测) */
@@ -84,16 +101,15 @@ class JsSourceEngine(
         name: String,
         args: List<Pair<String, Any?>>,
     ): OptionalCallResult {
-        val scope = buildScope(args)
-        if (ScriptableObject.getProperty(scope, name) !is JsFunction) {
-            return OptionalCallResult(exists = false, value = null)
+        return buildScope(args).use { invocation ->
+            val scope = invocation.scope
+            if (ScriptableObject.getProperty(scope, name) !is JsFunction) {
+                return OptionalCallResult(exists = false, value = null)
+            }
+            val callExpr = "$name(${args.joinToString(", ") { it.first }})"
+            val raw = invocation.execute { compile(callExpr).eval(scope, coroutineContext) }
+            OptionalCallResult(exists = true, value = normalizeJsResult(raw, coroutineContext))
         }
-        val callExpr = "$name(${args.joinToString(", ") { it.first }})"
-        val raw = compile(callExpr).eval(scope, coroutineContext)
-        return OptionalCallResult(
-            exists = true,
-            value = normalizeJsResult(raw, coroutineContext),
-        )
     }
 
     internal data class OptionalCallResult(
@@ -101,7 +117,13 @@ class JsSourceEngine(
         val value: String?,
     )
 
-    private fun buildScope(args: List<Pair<String, Any?>>): ScriptBindings {
+    private class Invocation(val scope: ScriptBindings, val modern: ModernSourceSession?) : AutoCloseable {
+        fun execute(block: () -> Any?): Any? = if (modern == null) block() else modern.execute(block)
+        fun resolve(value: Any?): Any? = if (modern == null) value else modern.await(value)
+        override fun close() { modern?.close() }
+    }
+
+    private fun buildScope(args: List<Pair<String, Any?>>): Invocation {
         val mainJs = source.mainJs
         if (mainJs.isNullOrBlank()) throw NoStackTraceException("mainJs 为空,不是JS源")
         val bindings = buildScriptBindings { b ->
@@ -121,8 +143,26 @@ class JsSourceEngine(
         } else {
             bindings.apply { chainTo(shared, sharedGlobalStateKey) }
         }
-        compile(mainJs).eval(scope, coroutineContext)
-        return scope
+        val bridge = SourceBridge.bind(scope, this, sourceApiKey)
+        // Compile before starting the invocation budget; the private Babel realm has a cold-start cost.
+        val compiled = if (RhinoModernCompiler.isModern(mainJs)) {
+            ModernSourceSession.compilation(mainJs, context = coroutineContext)
+        } else null
+        val modern = compiled?.let { ModernSourceSession(scope, coroutineContext, it, bridge::moduleSource) }
+        val invocation = Invocation(scope, modern)
+        try {
+            if (modern == null) compile(mainJs).eval(scope, coroutineContext) else modern.evaluateMain()
+            // Older sources may already use setup for an unrelated helper.
+            if (scope.has("setup", scope)) {
+                val result = compile("if (typeof config === 'object' && config && config.sourceApiVersion === 1 && typeof setup === 'function') setup(java)")
+                    .eval(scope, coroutineContext)
+                invocation.resolve(result)
+            }
+            return invocation
+        } catch (error: Throwable) {
+            invocation.close()
+            throw error
+        }
     }
 
     companion object {
@@ -181,29 +221,12 @@ class JsSourceEngine(
         ): String? {
             val topScope = value.parentScope?.let { ScriptableObject.getTopLevelScope(it) }
                 ?: return null
-            val cx = Context.enter() as RhinoContext
-            val previousCoroutineContext = cx.coroutineContext
-            val previousAllowScriptRun = cx.allowScriptRun
-            if (coroutineContext != null && coroutineContext[Job] != null) {
-                cx.coroutineContext = coroutineContext
-            }
-            cx.allowScriptRun = true
-            cx.recursiveCount++
-            try {
-                cx.checkRecursive()
-                val raw = try {
-                    NativeJSON.stringify(cx, topScope, value, null, null)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    throw NoStackTraceException("JS返回值 JSON.stringify 失败: ${e.message}")
-                }
-                return RhinoScriptEngine.unwrapReturnValue(raw) as? String
-            } finally {
-                cx.recursiveCount--
-                cx.allowScriptRun = previousAllowScriptRun
-                cx.coroutineContext = previousCoroutineContext
-                Context.exit()
+            return try {
+                RhinoScriptEngine.stringify(value, topScope, coroutineContext)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw NoStackTraceException("JS返回值 JSON.stringify 失败: ${e.message}")
             }
         }
     }
