@@ -155,4 +155,6 @@ git rebase upstream/master
 
 ## 致谢
 
-感谢上游 [Legado](https://github.com/LegadoTeam/legado) 与 dsh-Go 的作者和贡献者，没有这两个项目就没有这个分支。同时感谢依赖的开源库：jsoup、JsoupXpath、json-path、rhino-android、okhttp、glide、nanohttpd、bga-qrcode-zxing、colorpicker、commons-text、markwon、hanlp、epublib、LyricViewX、rosemoe editor。
+上游 [Legado](https://github.com/LegadoTeam/legado) 提供了阅读器本体，[dsh-Go](https://github.com/ccch1mneyyy/dsh-Go) 提供了代理运行时，这个分支只是把两者接了起来。也感谢这些库把地基垫平：
+
+[jsoup](https://github.com/jhy/jsoup) · [JsoupXpath](https://github.com/zhegexiaohuozi/JsoupXpath) · [json-path](https://github.com/json-path/JsonPath) · [rhino-android](https://github.com/gedoor/rhino-android) · [okhttp](https://github.com/lysine-dev/okhttp) · [glide](https://github.com/bumptech/glide) · [nanohttpd](https://github.com/NanoHttpd/nanohttpd) · [bga-qrcode-zxing](https://github.com/bingoogolapple/BGAQRCode-Android) · [colorpicker](https://github.com/jaredrummler/ColorPicker) · [commons-text](https://github.com/apache/commons-text) · [markwon](https://github.com/noties/Markwon) · [hanlp](https://github.com/hankcs/HanLP) · [epublib](https://github.com/psiegman/epublib) · [LyricViewX](https://github.com/Moriafly/LyricViewX) · [rosemoe editor](https://github.com/Rosemoe/sora-editor)
