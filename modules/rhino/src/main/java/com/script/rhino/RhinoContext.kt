@@ -1,6 +1,7 @@
 package com.script.rhino
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import org.htmlunit.corejs.javascript.CompilerEnvirons
 import org.htmlunit.corejs.javascript.Context
@@ -41,6 +42,29 @@ class RhinoContext(factory: ContextFactory) : Context(factory) {
     var coroutineContext: CoroutineContext? = null
     var allowScriptRun = false
     var recursiveCount = 0
+    // Rhino's topCallScope stays at the outermost script when a host callback evaluates a new rule.
+    private var evaluationScope: TopLevel? = null
+    val currentEvaluationScope: TopLevel get() = evaluationScope ?: ScriptRuntime.getTopCallScope(this)
+
+    internal inline fun <T> withEvaluation(scope: VarScope, context: CoroutineContext?, body: () -> T): T {
+        val previousScope = evaluationScope
+        val previousContext = coroutineContext
+        val previousAllowed = allowScriptRun
+        evaluationScope = ScriptableObject.getTopLevelScope(scope)
+        if (context?.get(Job) != null) coroutineContext = context
+        allowScriptRun = true
+        recursiveCount++
+        try {
+            checkRecursive()
+            return body()
+        } finally {
+            recursiveCount--
+            allowScriptRun = previousAllowed
+            coroutineContext = previousContext
+            evaluationScope = previousScope
+        }
+    }
+
     private var compatibilityScope: VarScope? = null
     private var compatibilityScopeSpecified = false
 
@@ -337,6 +361,7 @@ class RhinoContext(factory: ContextFactory) : Context(factory) {
 
     @Throws(RhinoInterruptError::class)
     fun ensureActive() {
+        evaluationScope?.let { RhinoAsyncRuntime.current(it)?.checkDeadline() }
         try {
             coroutineContext?.ensureActive()
         } catch (e: CancellationException) {

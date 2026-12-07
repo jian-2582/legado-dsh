@@ -113,6 +113,8 @@ object RhinoClassShutter : ClassShutter {
             "java.lang.reflect",
             "java.lang.invoke",
             "io.legado.app.data.dao",
+            "io.legado.app.help.sourceapi",
+            "io.github.ccch1mneyyy.dsh_app.mlkit",
             "com.script",
             "org.mozilla",
             "sun",

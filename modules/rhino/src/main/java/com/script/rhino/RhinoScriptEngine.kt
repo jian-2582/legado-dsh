@@ -4,7 +4,6 @@ import androidx.collection.LruCache
 import com.script.CompiledScript
 import com.script.ScriptBindings
 import com.script.ScriptException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import org.htmlunit.corejs.javascript.Callable
 import org.htmlunit.corejs.javascript.ConsString
@@ -12,6 +11,7 @@ import org.htmlunit.corejs.javascript.Context
 import org.htmlunit.corejs.javascript.ContextFactory
 import org.htmlunit.corejs.javascript.ContinuationPending
 import org.htmlunit.corejs.javascript.JavaScriptException
+import org.htmlunit.corejs.javascript.NativeJSON
 import org.htmlunit.corejs.javascript.RhinoException
 import org.htmlunit.corejs.javascript.Script
 import org.htmlunit.corejs.javascript.Scriptable
@@ -39,6 +39,12 @@ object RhinoScriptEngine {
     private val sourceCache = LruCache<String, String>(256)
 
     fun initialize() = Unit
+
+    /** Host event loops use the same scope, cancellation and script-execution gate as eval. */
+    fun <T> inScope(scope: TopLevel, context: CoroutineContext? = null, block: () -> T): T {
+        val cx = Context.enter() as RhinoContext
+        return try { cx.withEvaluation(scope, context, block) } finally { Context.exit() }
+    }
 
     fun eval(js: String, bindingsConfig: ScriptBindings.() -> Unit = {}): Any? {
         val bindings = ScriptBindings()
@@ -68,33 +74,34 @@ object RhinoScriptEngine {
         coroutineContext: CoroutineContext? = null
     ): Any? {
         val cx = Context.enter() as RhinoContext
-        val previousCoroutineContext = cx.coroutineContext
-        if (coroutineContext != null && coroutineContext[Job] != null) {
-            cx.coroutineContext = coroutineContext
-        }
-        cx.allowScriptRun = true
-        cx.recursiveCount++
-        val ret: Any?
         var source = ""
         var sourceName = UNKNOWN_SOURCE_NAME
-        try {
-            cx.checkRecursive()
-            source = reader.readText()
-            sourceName = registerSource(source)
-            val script = cx.compileWithCompatibility(source, sourceName, 1, scope)
-            ret = script.exec(cx, scope, topLevelThis(scope))
+        return try {
+            val result = cx.withEvaluation(scope, coroutineContext) {
+                source = reader.readText()
+                sourceName = registerSource(source)
+                val script = cx.compileWithCompatibility(source, sourceName, 1, scope)
+                script.exec(cx, scope, topLevelThis(scope))
+            }
+            unwrapReturnValue(result)
         } catch (re: RhinoException) {
             throw createScriptException(re, source, sourceName)
-        } catch (var14: IOException) {
-            throw ScriptException(var14)
+        } catch (e: IOException) {
+            throw ScriptException(e)
         } finally {
-            cx.coroutineContext = previousCoroutineContext
-            cx.allowScriptRun = false
-            cx.recursiveCount--
             Context.exit()
         }
-        return unwrapReturnValue(ret)
     }
+
+    fun evalNamed(js: String, scope: TopLevel, filename: String, context: CoroutineContext? = null): Any? =
+        inScope(scope, context) {
+            val cx = Context.getCurrentContext() as RhinoContext
+            try {
+                cx.compileWithCompatibility(js, filename, 1, scope).exec(cx, scope, topLevelThis(scope))
+            } catch (e: RhinoException) {
+                throw createScriptException(e, js, filename)
+            }
+        }
 
     @Throws(ScriptException::class)
     suspend fun evalSuspend(js: String, scope: VarScope): Any? {
@@ -105,43 +112,35 @@ object RhinoScriptEngine {
     suspend fun evalSuspend(reader: Reader, scope: VarScope): Any? {
         val cx = Context.enter() as RhinoContext
         Context.exit()
-        var ret: Any?
-        withContext(RhinoContextElement(cx)) {
-            cx.allowScriptRun = true
-            cx.recursiveCount++
+        return withContext(RhinoContextElement(cx)) {
             var source = ""
             var sourceName = UNKNOWN_SOURCE_NAME
             try {
-                cx.checkRecursive()
-                source = reader.readText()
-                sourceName = registerSource(source)
-                val script = cx.compileWithCompatibility(source, sourceName, 1, scope)
-                try {
-                    ret = cx.executeScriptWithContinuations(script, scope)
-                } catch (e: ContinuationPending) {
-                    var pending = e
-                    while (true) {
-                        try {
-                            @Suppress("UNCHECKED_CAST")
-                            val suspendFunction = pending.applicationState as suspend () -> Any?
-                            val continuation = pending.continuation
-                            ret = cx.resumeContinuation(continuation, scope, suspendFunction())
-                            break
-                        } catch (e: ContinuationPending) {
-                            pending = e
-                        }
-                    }
+                val result = cx.withEvaluation(scope, coroutineContext) {
+                    source = reader.readText()
+                    sourceName = registerSource(source)
+                    val script = cx.compileWithCompatibility(source, sourceName, 1, scope)
+                    cx.runContinuations(script, scope)
                 }
+                unwrapReturnValue(result)
             } catch (re: RhinoException) {
                 throw createScriptException(re, source, sourceName)
-            } catch (var14: IOException) {
-                throw ScriptException(var14)
-            } finally {
-                cx.allowScriptRun = false
-                cx.recursiveCount--
+            } catch (e: IOException) {
+                throw ScriptException(e)
             }
         }
-        return unwrapReturnValue(ret)
+    }
+
+    /** JSON.stringify may execute a rule's toJSON/getters, including during a nested evaluation. */
+    fun stringify(value: Scriptable, scope: TopLevel, coroutineContext: CoroutineContext?): String? {
+        val cx = Context.enter() as RhinoContext
+        return try {
+            cx.withEvaluation(scope, coroutineContext) {
+                unwrapReturnValue(NativeJSON.stringify(cx, scope, value, null, null)) as? String
+            }
+        } finally {
+            Context.exit()
+        }
     }
 
     /** 全新一套标准对象顶层作用域,可作 chainTo 的父层复用 */

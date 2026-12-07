@@ -29,6 +29,12 @@ open class CatchableNativeJavaObject(
 
     private val methodCache = CatchableJavaMethodCache(this)
 
+    override fun has(name: String, start: Scriptable): Boolean {
+        // Keep newly added namespaces from capturing legacy locals inside with(host).
+        if ((javaObject as? ExplicitJsProperties)?.isExplicitJsProperty(name) == true) return false
+        return super.has(name, start)
+    }
+
     override fun get(name: String, start: Scriptable): Any? {
         return catchJavaInvocation {
             methodCache.wrap(name, super.get(name, start))

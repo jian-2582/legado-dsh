@@ -2,7 +2,6 @@ package com.script.rhino
 
 import com.script.CompiledScript
 import com.script.ScriptException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import org.htmlunit.corejs.javascript.Context
 import org.htmlunit.corejs.javascript.ContinuationPending
@@ -20,64 +19,47 @@ internal class RhinoCompiledScript(
 
     override fun eval(scope: VarScope, coroutineContext: CoroutineContext?): Any? {
         val cx = Context.enter() as RhinoContext
-        val previousCoroutineContext = cx.coroutineContext
-        if (coroutineContext != null && coroutineContext[Job] != null) {
-            cx.coroutineContext = coroutineContext
-        }
-        cx.allowScriptRun = true
-        cx.recursiveCount++
-        val result: Any?
-        try {
-            cx.checkRecursive()
-            val ret = script.exec(cx, scope, RhinoScriptEngine.topLevelThis(scope))
-            result = RhinoScriptEngine.unwrapReturnValue(ret)
+        return try {
+            cx.withEvaluation(scope, coroutineContext) {
+                RhinoScriptEngine.unwrapReturnValue(script.exec(cx, scope, RhinoScriptEngine.topLevelThis(scope)))
+            }
         } catch (re: RhinoException) {
             throw RhinoScriptEngine.createScriptException(re, source, sourceName)
         } finally {
-            cx.coroutineContext = previousCoroutineContext
-            cx.allowScriptRun = false
-            cx.recursiveCount--
             Context.exit()
         }
-        return result
     }
 
     override suspend fun evalSuspend(scope: VarScope): Any? {
         val cx = Context.enter() as RhinoContext
         Context.exit()
-        var ret: Any?
-        withContext(RhinoContextElement(cx)) {
-            cx.allowScriptRun = true
-            cx.recursiveCount++
+        return withContext(RhinoContextElement(cx)) {
             try {
-                cx.checkRecursive()
-                try {
-                    ret = cx.executeScriptWithContinuations(script, scope)
-                } catch (e: ContinuationPending) {
-                    var pending = e
-                    while (true) {
-                        try {
-                            @Suppress("UNCHECKED_CAST")
-                            val suspendFunction = pending.applicationState as suspend () -> Any?
-                            val functionResult = suspendFunction()
-                            val continuation = pending.continuation
-                            ret = cx.resumeContinuation(continuation, scope, functionResult)
-                            break
-                        } catch (e: ContinuationPending) {
-                            pending = e
-                        }
-                    }
+                cx.withEvaluation(scope, coroutineContext) {
+                    RhinoScriptEngine.unwrapReturnValue(cx.runContinuations(script, scope))
                 }
             } catch (re: RhinoException) {
                 throw RhinoScriptEngine.createScriptException(re, source, sourceName)
-            } catch (var14: IOException) {
-                throw ScriptException(var14)
-            } finally {
-                cx.allowScriptRun = false
-                cx.recursiveCount--
+            } catch (e: IOException) {
+                throw ScriptException(e)
             }
         }
-        return RhinoScriptEngine.unwrapReturnValue(ret)
     }
+}
 
+internal suspend fun RhinoContext.runContinuations(script: Script, scope: VarScope): Any? {
+    var pending = try {
+        return executeScriptWithContinuations(script, scope)
+    } catch (e: ContinuationPending) {
+        e
+    }
+    while (true) {
+        try {
+            @Suppress("UNCHECKED_CAST")
+            val resume = pending.applicationState as suspend () -> Any?
+            return resumeContinuation(pending.continuation, scope, resume())
+        } catch (e: ContinuationPending) {
+            pending = e
+        }
+    }
 }
